@@ -1,5 +1,6 @@
 # Dependabot opens a pull request when something here has a newer version.
 # Every one of those PRs runs the test workflow (.github/workflows/test.yml).
+# Commit messages follow Conventional Commits, e.g. "build(deps): bump golang ...".
 version: 2
 updates:
   # The Go toolchain image in the Dockerfile (golang:1.27-alpine). The unit
@@ -9,6 +10,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    commit-message:
+      prefix: build
+      include: scope
 
   # Go modules. The app uses only the standard library today, so this stays
   # quiet until a dependency is added to go.mod.
@@ -16,9 +20,15 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    commit-message:
+      prefix: build
+      include: scope
 
   # The actions used by the test workflow itself (checkout, upload-artifact).
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    commit-message:
+      prefix: ci
+      include: scope
