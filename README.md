@@ -95,6 +95,7 @@ make e2e    # browser end-to-end tests: host, contestants and presenter in real 
 make check  # both
 ```
 
+- **On GitHub:** `.github/workflows/test.yml` runs `make test` and `make e2e` on every pull request and every push to `main`. If the browser tests fail, the Playwright results are attached to the run. Dependabot (`.github/dependabot.yml`) checks weekly for a newer Go image in the `Dockerfile` and for Go module updates, and monthly for the workflow's actions. Its PRs run the same tests. The unit tests use the Go version from the `Dockerfile`, so one bump updates everything.
 - **Unit tests:** `internal/game/game_test.go` and `internal/server/server_test.go`.
 - **End-to-end tests:** `e2e/tests/gamenight.spec.js`. `e2e/run.sh` builds the app image, starts it, and runs Playwright against it.
   - To test an already-running server instead, use `cd e2e && npm ci && npx playwright install chromium && BASE_URL=http://localhost:8000 npx playwright test`.

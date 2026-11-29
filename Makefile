@@ -1,5 +1,9 @@
 # Everything runs in Docker, so Go and Node don't need to be installed.
-GO_IMAGE := golang:1.27
+# The Go version comes from the Dockerfile's build image (golang:X-alpine), so
+# the unit tests and the app build always agree, and a Dependabot bump of the
+# Dockerfile is tested by both. The full (non-Alpine) image has the C toolchain
+# that go test -race needs.
+GO_IMAGE := $(shell sed -n 's/^FROM \(golang:[^ -]*\).*/\1/p' Dockerfile | head -n 1)
 PORT ?= 8000
 
 # This computer's address on the local network, so phones on the same Wi-Fi
