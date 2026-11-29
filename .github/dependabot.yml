@@ -1,0 +1,24 @@
+# Dependabot opens a pull request when something here has a newer version.
+# Every one of those PRs runs the test workflow (.github/workflows/test.yml).
+version: 2
+updates:
+  # The Go toolchain image in the Dockerfile (golang:1.27-alpine). The unit
+  # tests run on the same Go version (the Makefile reads it from the Dockerfile),
+  # so a bump is tested by both the unit and the browser tests.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+
+  # Go modules. The app uses only the standard library today, so this stays
+  # quiet until a dependency is added to go.mod.
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+
+  # The actions used by the test workflow itself (checkout, upload-artifact).
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
