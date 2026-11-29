@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#121110">
+  <title>Play · Game Night Room</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="joinView" class="center-page" hidden>
+    <div class="logo">Join the <span>game</span></div>
+    <form id="joinForm" class="panel stack" style="text-align:left">
+      <div>
+        <label for="code">Room code</label>
+        <input id="code" class="code" maxlength="6" autocomplete="off" placeholder="ABCD" required>
+      </div>
+      <div>
+        <label for="name">Your name</label>
+        <input id="name" maxlength="24" autocomplete="nickname" placeholder="e.g. Sam" required>
+      </div>
+      <div class="error" id="joinErr"></div>
+      <button class="btn primary big block" id="joinBtn">Join game</button>
+    </form>
+  </div>
+
+  <div id="gameView" class="play" hidden>
+    <div class="play-head">
+      <span id="conn" class="dot"></span>
+      <span id="myAvatar" class="head-av"></span>
+      <div>
+        <div class="me" id="myName"></div>
+        <div class="muted" id="myRank"></div>
+      </div>
+      <div class="scorebox"><b id="myScore">0</b><span class="muted">points</span></div>
+    </div>
+    <div class="stage" id="stage"></div>
+    <section id="avatarEditor" class="av-editor" hidden>
+      <h2>Your look</h2>
+      <div class="av-body">
+        <div id="avPreview" class="av-preview"></div>
+        <div id="avRows" class="av-rows"></div>
+      </div>
+      <div class="av-colors">
+        <label>Skin <input id="avSkin" type="color"></label>
+        <label>Hair / hat <input id="avHairColor" type="color"></label>
+        <button id="avRandom" class="btn small ghost" type="button">Surprise me</button>
+      </div>
+    </section>
+    <p class="muted room-foot">Room <b id="roomCode"></b></p>
+  </div>
+
+  <div id="endedView" class="center-page" hidden>
+    <h1 id="endedTitle"></h1>
+    <p class="muted" id="endedMsg"></p>
+    <a class="btn primary" href="/play">Join another game</a>
+  </div>
+
+  <script src="/config.js"></script>
+  <script src="/common.js"></script>
+  <script src="/avatar.js"></script>
+  <script src="/play.js"></script>
+</body>
+</html>

@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Game Night Room</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="landing">
+    <header class="landing-head">
+      <div class="logo">Game Night <span>Room</span></div>
+      <p class="tagline">Buzzers, multiple choice and a live scoreboard for quiz night.
+        Contestants play on their phones; you run the game from here.</p>
+    </header>
+
+    <section class="join-block">
+      <form id="joinForm">
+        <label for="code">Got a room code? Join the game</label>
+        <div class="row nowrap">
+          <input id="code" class="code" maxlength="6" autocomplete="off" placeholder="ABCD" required>
+          <button class="btn primary big">Join</button>
+        </div>
+      </form>
+    </section>
+
+    <div class="landing-alt">
+      <section>
+        <h2>Hosting tonight?</h2>
+        <p>Open a room and you'll get a code for contestants. Once everyone has joined you start the game
+          and control the modes, timer and scores.</p>
+        <div class="row">
+          <button id="createBtn" class="btn big">Start a new room</button>
+          <button id="createSbBtn" class="btn big ghost" title="Type in team names and points per round. Nobody needs to join on a phone.">Just keep score</button>
+        </div>
+        <p class="muted small-note">Running a normal trivia night? <b>Just keep score</b> lets you type in team names,
+          name each round and give out points, with the scoreboard on the presenter screen. No joining needed.</p>
+        <div id="myRooms"></div>
+        <div class="error" id="err"></div>
+      </section>
+
+      <section>
+        <h2>Presenter screen</h2>
+        <p>Put the buzzer winner, questions and scoreboard on a TV or projector.</p>
+        <form id="displayForm" class="row nowrap">
+          <input id="dcode" class="code" maxlength="6" autocomplete="off" placeholder="ABCD" required>
+          <button class="btn">Open</button>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <script src="/config.js"></script>
+  <script src="/common.js"></script>
+  <script>
+    $("#joinForm").onsubmit = (e) => {
+      e.preventDefault();
+      location.href = "/play?code=" + encodeURIComponent($("#code").value.trim().toUpperCase());
+    };
+    $("#displayForm").onsubmit = (e) => {
+      e.preventDefault();
+      location.href = "/display?code=" + encodeURIComponent($("#dcode").value.trim().toUpperCase());
+    };
+    async function create(kind) {
+      $("#createBtn").disabled = $("#createSbBtn").disabled = true;
+      try {
+        const { code, hostToken } = await api("/api/create", { kind });
+        store.set("gs_host_" + code, hostToken);
+        store.set("gs_last_host", code);
+        location.href = (kind === "scoreboard" ? "/scoreboard?code=" : "/host?code=") + code;
+      } catch (err) {
+        $("#err").textContent = err.message;
+        $("#createBtn").disabled = $("#createSbBtn").disabled = false;
+      }
+    }
+    $("#createBtn").onclick = () => create("game");
+    $("#createSbBtn").onclick = () => create("scoreboard");
+    // Offer a way back into the room you were last hosting.
+    const last = store.get("gs_last_host");
+    if (last && store.get("gs_host_" + last)) {
+      $("#myRooms").innerHTML = `<a class="btn ghost block" href="/host?code=${encodeURIComponent(last)}">Return to room ${esc(last)} as host</a>`;
+    }
+  </script>
+</body>
+</html>

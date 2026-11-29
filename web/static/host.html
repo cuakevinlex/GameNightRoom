@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Host · Game Night Room</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="notHost" class="center-page" hidden>
+    <h1>Not the host</h1>
+    <p class="muted" id="notHostMsg">This browser didn't create this room, so it can't control it.</p>
+    <a class="btn primary" href="/">Back to start</a>
+  </div>
+
+  <div id="app" hidden>
+    <header class="topbar">
+      <div class="brand">Game Night <span>Room</span></div>
+      <div class="roomcode">Room <b id="code"></b></div>
+      <div class="muted">Join at <a id="joinLink" target="_blank"></a></div>
+      <div class="spacer"></div>
+      <span id="conn" class="pill"><span class="dot"></span> Connecting…</span>
+      <button id="lockBtn" class="btn" title="Stop new contestants joining. Anyone already in can still reconnect."></button>
+      <a id="displayLink" class="btn" target="_blank">Presenter screen ↗</a>
+      <button id="endBtn" class="btn ghost">End room</button>
+    </header>
+
+    <main class="host-grid">
+      <section class="panel">
+        <!-- Lobby: before the game, waiting for the set number of players -->
+        <div id="lobbyPanel" class="lobby" hidden>
+          <div class="lobby-title">Waiting room</div>
+          <p class="muted" id="lobbyHint"></p>
+          <div class="row">
+            <div class="spacer"></div>
+            <button id="startGame" class="btn primary big">Start game</button>
+          </div>
+        </div>
+
+        <div class="tabs">
+          <button class="btn" data-mode="buzzer">Buzzer</button>
+          <button class="btn" data-mode="hard">Expert round</button>
+          <button class="btn" data-mode="mc">Multiple choice</button>
+          <button class="btn" data-mode="break">Break</button>
+          <button class="btn" data-mode="final" title="End the game and announce the winners">Final results</button>
+        </div>
+
+        <div class="settings">
+          <label>Correct answer <b style="color:var(--good)">+</b><input id="points" type="number" min="0"></label>
+          <label title="Buzzer mode wrong answers, and wrong picks in multiple choice">Wrong answer <b style="color:var(--bad)">−</b><input id="penalty" type="number" min="0"></label>
+          <label title="Buzzer: countdown for whoever buzzed in. Multiple choice: answers lock when it runs out. 0 turns the timer off.">Answer time <input id="answerSeconds" type="number" min="0" max="600"> s</label>
+          <label class="check" title="When the countdown hits 0, mark the answer wrong and move to the next buzzer.">
+            <input id="autoWrong" type="checkbox"> Buzzer: auto-wrong when time's up</label>
+        </div>
+
+        <!-- Buzzer mode -->
+        <div id="buzzerPanel">
+          <!-- Expert round only: the round belongs to one player; anyone else answering is a steal -->
+          <div id="hardBox" class="settings hardbox" hidden>
+            <label>Round owner <select id="ownerSelect"></select></label>
+            <label>Owner correct <b style="color:var(--good)">+</b><input id="ownerPoints" type="number" min="0"></label>
+            <label>Steal correct <b style="color:var(--good)">+</b><input id="stealPoints" type="number" min="0"></label>
+            <label title="Applies to everyone in the expert round, owner or stealer">Wrong <b style="color:var(--bad)">−</b><input id="hardPenalty" type="number" min="0"></label>
+          </div>
+          <div class="row">
+            <span id="buzzStatus"></span>
+            <div class="spacer"></div>
+            <button id="buzzToggle" class="btn"></button>
+            <button id="buzzReset" class="btn primary">Reset &amp; open buzzers <span class="kbd">R</span></button>
+          </div>
+          <div id="buzzCurrent" class="current-card"></div>
+          <div class="row">
+            <button id="buzzCorrect" class="btn good big" style="flex:1">✓ Correct <span class="kbd">C</span></button>
+            <button id="buzzWrong" class="btn bad big" style="flex:1">✗ Wrong, next <span class="kbd">W</span></button>
+          </div>
+          <ol id="buzzQueue" class="queue"></ol>
+        </div>
+
+        <!-- Multiple choice mode -->
+        <div id="mcPanel" hidden>
+          <div class="stack">
+            <div class="choice-picker">
+              <label for="mcChoices">Number of choices: <b id="mcChoicesLabel">A – D</b></label>
+              <input id="mcChoices" type="range" min="2" max="7" step="1" value="4">
+              <div id="mcChoicesPreview" class="letters-preview"></div>
+              <label class="check-row" title="A contestant's first tap is final — no changing answers">
+                <input id="mcOneShot" type="checkbox"> One answer only (no changing)</label>
+            </div>
+            <button id="mcStart" class="btn primary big block">Start question</button>
+          </div>
+          <hr>
+          <div class="row">
+            <span id="mcStatus"></span>
+            <span id="mcAnswered" class="muted"></span>
+            <div class="spacer"></div>
+            <button id="mcToggle" class="btn"></button>
+          </div>
+          <div class="timer" data-countdown hidden><div class="timer-fill"></div><span class="timer-num"></span></div>
+          <div id="mcBars" class="bars"></div>
+          <div class="muted" style="margin-bottom:6px" id="revealHint"></div>
+          <div class="row reveal-row" id="revealRow"></div>
+        </div>
+
+        <!-- Final results: the game is over; the podium is announced one place at a time -->
+        <div id="finalPanel" class="final-panel" hidden>
+          <div class="break-title">Final results</div>
+          <p class="muted" id="finalHint"></p>
+          <div class="row">
+            <button id="finalNext" class="btn primary big" style="flex:1"></button>
+            <button id="finalAll" class="btn big">Reveal all</button>
+          </div>
+          <ol id="finalList" class="final-list"></ol>
+          <p class="muted small-note">Scores can still be corrected here. To carry on playing, pick another mode above;
+            coming back to Final results starts the announcement again.</p>
+        </div>
+
+        <!-- Break mode: everyone just sees the scores -->
+        <div id="breakPanel" class="break-panel" hidden>
+          <div class="break-title">Break time</div>
+          <p class="muted">The presenter screen and every phone are showing the current standings.
+            Buzzing and answering are off until you pick another mode.</p>
+        </div>
+      </section>
+
+      <aside class="panel">
+        <div class="row" style="align-items:flex-start;margin-bottom:12px">
+          <div>
+            <h2>Players (<span id="pcount">0</span>)</h2>
+            <button id="resetScores" class="btn small ghost">Reset all scores</button>
+            <label class="check-row" title="The presenter screen and the phones show names only, until the final results">
+              <input id="hideScores" type="checkbox"> Hide scores from presenter &amp; phones</label>
+          </div>
+          <div class="spacer"></div>
+          <div id="qr" class="qr" hidden title="Scan to join"></div>
+        </div>
+        <ul id="playerList" class="plist"></ul>
+        <p id="noPlayers" class="muted">Waiting for contestants to join…</p>
+        <div id="bannedBox" class="banned" hidden>
+          <h3>Removed <span class="muted">(can't rejoin)</span></h3>
+          <ul id="bannedList"></ul>
+        </div>
+
+        <div class="row log-head">
+          <h2 style="margin:0">Point log</h2>
+          <div class="spacer"></div>
+          <button id="logCsv" class="btn small ghost" title="Download the whole log as a spreadsheet">Export CSV</button>
+        </div>
+        <ol id="pointLog" class="plog"></ol>
+        <p id="noLog" class="muted">No points yet.</p>
+      </aside>
+    </main>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+  <script src="/config.js"></script>
+  <script src="/common.js"></script>
+  <script src="/avatar.js"></script>
+  <script src="/host.js"></script>
+</body>
+</html>

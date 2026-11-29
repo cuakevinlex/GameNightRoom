@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scoreboard · Game Night Room</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="notHost" class="center-page" hidden>
+    <h1>Not the host</h1>
+    <p class="muted" id="notHostMsg">This browser didn't create this scoreboard, so it can't control it.</p>
+    <a class="btn primary" href="/">Back to start</a>
+  </div>
+
+  <div id="app" hidden>
+    <header class="topbar">
+      <div class="brand">Game Night <span>Room</span></div>
+      <div class="roomcode">Scoreboard <b id="code"></b></div>
+      <div class="spacer"></div>
+      <span id="conn" class="pill"><span class="dot"></span> Connecting…</span>
+      <a id="displayLink" class="btn" target="_blank">Presenter screen ↗</a>
+      <button id="endBtn" class="btn ghost">End scoreboard</button>
+    </header>
+
+    <main class="host-grid">
+      <section class="panel">
+        <h2>Rounds</h2>
+        <div id="roundChips" class="round-chips"></div>
+        <form id="roundForm" class="row nowrap sb-add">
+          <input id="roundName" maxlength="40" autocomplete="off" placeholder="New round name, e.g. Music">
+          <button class="btn">+ Add round</button>
+        </form>
+
+        <div class="sb-entry">
+          <div class="row">
+            <h2 style="margin:0">Points for <span id="entryRound" class="gold"></span></h2>
+            <div class="spacer"></div>
+            <button id="renameRound" class="btn small ghost">Rename round</button>
+          </div>
+          <p class="muted sb-hint">Type each team's points (negative to take some away), then press <b>Add points</b> or Enter.
+            Leave a box empty to skip that team.</p>
+          <form id="entryForm">
+            <ul id="entryList" class="plist"></ul>
+            <p id="noTeams" class="muted">Add your teams below to start scoring.</p>
+            <button id="awardBtn" class="btn primary big block">Add points</button>
+          </form>
+        </div>
+
+        <form id="teamForm" class="stack sb-teams">
+          <label for="teamNames">Add teams (one per line)</label>
+          <textarea id="teamNames" rows="3" placeholder="Quizteama Aguilera&#10;Let's Get Quizzical"></textarea>
+          <div class="row"><div class="spacer"></div><button class="btn">+ Add teams</button></div>
+        </form>
+      </section>
+
+      <aside class="panel">
+        <h2>Presenter screen shows</h2>
+        <div class="tabs" id="screenTabs">
+          <button class="btn" data-screen="standings">Standings</button>
+          <button class="btn" data-screen="rounds">Round by round</button>
+          <button class="btn" data-screen="hidden">Hide scores</button>
+        </div>
+
+        <div class="row" style="margin-bottom:8px">
+          <h2 style="margin:0">Scores</h2>
+          <div class="spacer"></div>
+          <button id="resetScores" class="btn small ghost">Reset all scores</button>
+        </div>
+        <div class="sb-table-wrap"><table id="grid" class="sb-grid"></table></div>
+        <p class="muted sb-hint">Click a team name to rename it, or a total to set it exactly.</p>
+
+        <div class="row log-head">
+          <h2 style="margin:0">Point log</h2>
+          <div class="spacer"></div>
+          <button id="logCsv" class="btn small ghost" title="Download the whole log as a spreadsheet">Export CSV</button>
+        </div>
+        <ol id="pointLog" class="plog"></ol>
+        <p id="noLog" class="muted">No points yet.</p>
+      </aside>
+    </main>
+  </div>
+
+  <script src="/config.js"></script>
+  <script src="/common.js"></script>
+  <script src="/scoreboard.js"></script>
+</body>
+</html>
