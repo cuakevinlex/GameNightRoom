@@ -7,7 +7,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-PW_IMAGE=mcr.microsoft.com/playwright:v1.49.1-noble # keep in step with e2e/package.json
+# The Playwright image must match the @playwright/test version in package.json,
+# so read it from there. Dependabot then only has to bump package.json.
+PW_VERSION=$(sed -n 's/.*"@playwright\/test": *"\([^"]*\)".*/\1/p' e2e/package.json)
+[ -n "$PW_VERSION" ] || { echo "can't read @playwright/test version from e2e/package.json" >&2; exit 1; }
+PW_IMAGE=mcr.microsoft.com/playwright:v${PW_VERSION}-noble
 NET=gamenight-e2e
 APP=gamenight-e2e-app
 

@@ -24,6 +24,17 @@ updates:
       prefix: build
       include: scope
 
+  # Playwright for the browser tests. e2e/run.sh picks the matching
+  # Playwright Docker image from the version in e2e/package.json, so a bump
+  # here also moves the browsers.
+  - package-ecosystem: npm
+    directory: /e2e
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+      include: scope
+
   # The actions used by the test workflow itself (checkout, upload-artifact).
   - package-ecosystem: github-actions
     directory: /
