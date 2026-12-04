@@ -3,6 +3,7 @@ const token = code && store.get("gs_host_" + code);
 let state = null;
 let lastBuzzKey = null;
 const SCORE_STEP = 5; // the per-player −/+ buttons
+const QUICK_ADDS = [1, 2, 3, 4]; // extra per-player buttons for small awards (no minus ones)
 
 // A question is under way: someone has buzzed and nobody is marked correct yet,
 // or a multiple-choice question has started but isn't revealed. The server
@@ -130,6 +131,7 @@ function start() {
     const step = SCORE_STEP;
     switch (el.dataset.act) {
       case "plus": act("adjustScore", { playerId: pid, delta: step }); break;
+      case "add": act("adjustScore", { playerId: pid, delta: +el.dataset.n }); break;
       case "minus": act("adjustScore", { playerId: pid, delta: -step }); break;
       case "set": {
         const v = prompt(`Set score for ${p.name}:`, p.score);
@@ -413,9 +415,12 @@ function renderPlayers(s) {
         ${avatarSVG(p.avatar, 30)}<span class="name">${esc(p.name)}</span>${isOwner ? '<span class="tag owner">OWNER</span>' : ""}${tag}
         ${ownerBtn}
         <span class="score" data-act="set" title="Click to set score">${p.score}</span>
-        <button class="btn small bad" data-act="minus" title="−${step}">−${step}</button>
-        <button class="btn small good" data-act="plus" title="+${step}">+${step}</button>
-        <button class="btn small ghost" data-act="kick" ${kickLocked ? 'disabled title="Reset the buzzers before removing the round owner"' : 'title="Remove player"'}>✕</button>
+        <span class="pbtns">
+          <button class="btn small bad" data-act="minus" title="−${step}">−${step}</button>
+          ${QUICK_ADDS.map((n) => `<button class="btn small good quick" data-act="add" data-n="${n}" title="+${n}">+${n}</button>`).join("")}
+          <button class="btn small good" data-act="plus" title="+${step}">+${step}</button>
+          <button class="btn small ghost" data-act="kick" ${kickLocked ? 'disabled title="Reset the buzzers before removing the round owner"' : 'title="Remove player"'}>✕</button>
+        </span>
       </li>`;
     })
     .join("");
