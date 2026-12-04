@@ -65,7 +65,7 @@ On the start page, **Just keep score** opens a scoreboard room at `/scoreboard?c
   - Keyboard shortcuts: **R** reset, **C** correct, **W** wrong.
   - **Answer timer:** set **⏱ Answer time** in seconds (default 10; 0 turns it off). It can't be changed once someone has buzzed: **Reset** first (or wait for a correct answer).
     - The countdown starts for whoever is answering and restarts for the next person after **Wrong, next**.
-    - It shows on the host screen, the presenter screen and the players' phones, with ticks for the last 3 seconds.
+    - It shows on the host screen, the presenter screen and the players' phones, with a beep for each of the last 5 seconds (in every timed mode).
     - Tick **Buzzer: auto-wrong when time's up** to mark the answer wrong automatically and move on. Otherwise it shows "TIME'S UP!" and you judge.
 - **Expert round:** the buzzer with a round owner. It is a separate mode; plain Buzzer mode is unchanged.
   - Pick who owns the round with **🎯 Round owner**, or the 🎯 button next to a player. Once someone has buzzed, the owner can't be changed or removed until the round is reset or answered correctly.
