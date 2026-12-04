@@ -237,10 +237,17 @@ function timerHTML() {
 }
 
 // syncTimerFor runs the countdown for whichever mode is active: the current
-// buzzer answerer, or the open multiple-choice question.
+// buzzer answerer, the open multiple-choice question, or the lock-in round.
 function syncTimerFor(s) {
   if (isBuzzMode(s.mode)) syncTimer(s.buzzer.timer, `b:${s.buzzer.round}:${s.buzzer.current}`);
+  else if (s.mode === "lockin") syncTimer(s.lockin.timer, `li:${s.lockin.round}`);
   else syncTimer(s.mc.timer, `mc:${s.mc.round}:${s.mc.timer.seq}`);
+}
+
+// 75 -> "1:15"; under a minute just the seconds.
+function clockText(totalSeconds) {
+  if (totalSeconds < 60) return String(totalSeconds);
+  return `${Math.floor(totalSeconds / 60)}:${String(totalSeconds % 60).padStart(2, "0")}`;
 }
 
 // t is a timer view ({seconds, remainingMs}); key identifies the turn.
@@ -271,7 +278,7 @@ function tickTimer() {
     if (!running) return;
     const frac = answerTimer.total ? left / answerTimer.total : 0;
     el.querySelector(".timer-fill").style.width = frac * 100 + "%";
-    el.querySelector(".timer-num").textContent = left > 0 ? Math.ceil(left / 1000) : "TIME'S UP!";
+    el.querySelector(".timer-num").textContent = left > 0 ? clockText(Math.ceil(left / 1000)) : "TIME'S UP!";
     el.classList.toggle("warn", frac <= 0.5);
     el.classList.toggle("urgent", left <= 3000);
     el.classList.toggle("up", left <= 0);

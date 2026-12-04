@@ -308,6 +308,51 @@ test("multiple choice: the answer timer locks answers when it runs out", async (
   await expect(host.locator("#mcAnswered")).toHaveText("2 / 2 answered");
 });
 
+test("lock in: the countdown ends early once everyone is done", async ({ browser }) => {
+  const { host, code } = await startRoom(browser);
+  const alice = await joinPlayer(browser, code, "Alice");
+  const bob = await joinPlayer(browser, code, "Bob");
+  const tv = await openPresenter(browser, code);
+  await startGame(host);
+  await switchMode(host, "lockin");
+
+  // 15 s to 10 min: out-of-range values are clamped, presets work
+  await setNumber(host, "#liSeconds", 5);
+  await expect(host.locator("#liSeconds")).toHaveValue("15");
+  await host.click('#liPresets [data-secs="600"]');
+  await expect(host.locator("#liSeconds")).toHaveValue("600");
+  await setNumber(host, "#liSeconds", 90);
+  await expect(host.locator("#liSecondsText")).toHaveText("(1:30)");
+  await expect(alice.locator("#doneBtn")).toHaveText("WAIT");
+
+  await host.click("#liStart");
+  for (const page of [alice, tv, host]) await expect(page.locator("[data-countdown]:visible")).toContainText(/^1:(2\d|30)$/);
+  await expect(host.locator("#liSeconds")).toBeDisabled();
+
+  // Alice is done, changes her mind, then is done again
+  await alice.click("#doneBtn");
+  await expect(alice.locator("#stage .status-line")).toContainText("waiting for 1 more");
+  await expect(host.locator("#liCount")).toHaveText("1 / 2 locked in");
+  await expect(tv.locator(".li-names li.done")).toHaveText(["Alice✓"]);
+  await alice.click("#unlockBtn");
+  await expect(host.locator("#liCount")).toHaveText("0 / 2 locked in");
+  await alice.click("#doneBtn");
+
+  // Bob is the last one: the round ends right away, timer gone
+  await bob.click("#doneBtn");
+  await expect(host.locator("#liStatus")).toContainText("Everyone's locked in!");
+  await expect(tv.locator("#stage")).toContainText("Everyone's locked in!");
+  await expect(bob.locator("#doneBtn")).toHaveText("ALL IN");
+  await expect(tv.locator("[data-countdown]")).toHaveCount(0);
+  await expect(host.locator("#liSeconds")).toBeEnabled();
+
+  // next question: fresh round, the host can end it early
+  await host.click("#liStart");
+  await expect(bob.locator("#doneBtn")).toHaveText("I'M DONE");
+  await host.click("#liEnd");
+  await expect(bob.locator("#stage .status-line")).toHaveText("The host ended the countdown");
+});
+
 test("multiple choice: one answer only locks in the first tap", async ({ browser }) => {
   const { host, code } = await startRoom(browser);
   const alice = await joinPlayer(browser, code, "Alice");

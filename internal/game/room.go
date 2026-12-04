@@ -61,8 +61,9 @@ type Room struct {
 	tokens  map[string]string // player token -> player id
 
 	// "lobby" (the waiting room before the game starts), "buzzer", "hard" (expert
-	// round: buzzer with a round owner), "mc", "break" (scores only), or "final"
-	// (the game is over and the winners are announced, see final.go).
+	// round: buzzer with a round owner), "mc", "lockin" (a countdown that ends
+	// early once everyone says they're done, see lockin.go), "break" (scores
+	// only), or "final" (the game is over and the winners are announced, see final.go).
 	mode    string
 	points  int // awarded for a correct answer
 	penalty int // deducted for a wrong answer (buzzer, and wrong picks in multiple choice)
@@ -101,6 +102,15 @@ type Room struct {
 	mcAnswers map[string]string // player id -> choice
 	mcCorrect string
 
+	// "Lock in" mode (see lockin.go).
+	liRound   int
+	liStarted bool
+	liOpen    bool
+	liOpenAt  time.Time       // when the round started; the countdown counts from here
+	liSeconds int             // the round's time limit (minLockInSeconds to maxLockInSeconds)
+	liDone    map[string]bool // player id -> locked in this round
+	liEnded   string          // why the last round ended: lockInAll, lockInTime or lockInHost
+
 	// Scoreboard rooms only (see scoreboard.go).
 	rounds   []string               // round names, in order
 	curRound int                    // index into rounds; -1 = no round yet
@@ -128,6 +138,8 @@ func newRoom(code string) *Room {
 		hardPenalty:   5,
 		mcChoices:     defaultChoices,
 		mcAnswers:     map[string]string{},
+		liSeconds:     defaultLockInSeconds,
+		liDone:        map[string]bool{},
 	}
 	r.resetBuzzer(true)
 	return r
@@ -252,10 +264,11 @@ func (r *Room) buzzRoundLive() bool {
 }
 
 // questionLive reports whether a question is in progress (a live buzzer round,
-// or a multiple-choice question that has started but not been revealed).
+// a multiple-choice question that has started but not been revealed, or a
+// running lock-in countdown).
 // Timer settings and the round owner can't change while it is.
 func (r *Room) questionLive() bool {
-	return r.buzzRoundLive() || (r.mode == "mc" && r.mcStarted && r.mcCorrect == "")
+	return r.buzzRoundLive() || (r.mode == "mc" && r.mcStarted && r.mcCorrect == "") || (r.mode == "lockin" && r.liOpen)
 }
 
 // isSteal reports whether a correct answer from pid would be a steal: expert
@@ -316,6 +329,7 @@ func (r *Room) removePlayer(pid string) {
 		r.owner = ""
 	}
 	delete(r.mcAnswers, pid)
+	delete(r.liDone, pid)
 	for i, id := range r.order {
 		if id == pid {
 			r.order = append(r.order[:i], r.order[i+1:]...)

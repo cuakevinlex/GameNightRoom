@@ -41,6 +41,7 @@
           <button class="btn" data-mode="buzzer">Buzzer</button>
           <button class="btn" data-mode="hard">Expert round</button>
           <button class="btn" data-mode="mc">Multiple choice</button>
+          <button class="btn" data-mode="lockin" title="A countdown for answering on paper. It ends early once everyone taps &quot;I'm done&quot;">Lock in</button>
           <button class="btn" data-mode="break">Break</button>
           <button class="btn" data-mode="final" title="End the game and announce the winners">Final results</button>
         </div>
@@ -99,6 +100,34 @@
           <div id="mcBars" class="bars"></div>
           <div class="muted" style="margin-bottom:6px" id="revealHint"></div>
           <div class="row reveal-row" id="revealRow"></div>
+        </div>
+
+        <!-- Lock in: a countdown that ends early once every contestant says they're done -->
+        <div id="lockinPanel" hidden>
+          <p class="muted small-note">For questions answered off the app (on paper, out loud). Contestants tap
+            <b>I'm done</b>; the countdown ends as soon as everyone has. No points are given, so score with the buttons on the right.</p>
+          <div class="settings lockin-time">
+            <label title="15 seconds to 10 minutes">Time <input id="liSeconds" type="number" min="15" max="600" step="5"> s
+              <b id="liSecondsText" class="muted"></b></label>
+            <div class="li-presets" id="liPresets">
+              <button class="btn small" data-secs="30">30s</button>
+              <button class="btn small" data-secs="60">1m</button>
+              <button class="btn small" data-secs="120">2m</button>
+              <button class="btn small" data-secs="180">3m</button>
+              <button class="btn small" data-secs="300">5m</button>
+              <button class="btn small" data-secs="600">10m</button>
+            </div>
+          </div>
+          <div class="row">
+            <button id="liStart" class="btn primary big" style="flex:1">Start countdown</button>
+            <button id="liEnd" class="btn big">End now</button>
+          </div>
+          <div class="row">
+            <span id="liStatus"></span>
+            <span id="liCount" class="muted"></span>
+          </div>
+          <div class="timer" data-countdown hidden><div class="timer-fill"></div><span class="timer-num"></span></div>
+          <ul id="liList" class="li-list"></ul>
         </div>
 
         <!-- Final results: the game is over; the podium is announced one place at a time -->

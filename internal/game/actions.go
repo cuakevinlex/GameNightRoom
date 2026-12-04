@@ -28,7 +28,7 @@ func (r *Room) HostAction(token, action string, data M) error {
 func (r *Room) hostAction(action string, data M) error {
 	if r.mode == "lobby" {
 		switch action {
-		case "setMode", "buzzReset", "buzzSetOpen", "buzzCorrect", "buzzWrong", "mcStart", "mcSetOpen", "mcReveal", "finalReveal":
+		case "setMode", "buzzReset", "buzzSetOpen", "buzzCorrect", "buzzWrong", "mcStart", "mcSetOpen", "mcReveal", "finalReveal", "lockInStart", "lockInEnd":
 			return errBad("Start the game first")
 		}
 	}
@@ -44,10 +44,12 @@ func (r *Room) hostAction(action string, data M) error {
 		r.resetBuzzer(true)
 	case "setMode":
 		mode, _ := data["mode"].(string)
-		if mode != "buzzer" && mode != "hard" && mode != "mc" && mode != "break" && mode != "final" {
+		if mode != "buzzer" && mode != "hard" && mode != "mc" && mode != "lockin" && mode != "break" && mode != "final" {
 			return errBad("Unknown mode")
 		}
 		if mode != r.mode {
+			// A lock-in countdown doesn't carry on in the background.
+			r.endLockIn(lockInHost)
 			r.mode = mode
 			if mode == "final" {
 				r.finalShown = 0 // the podium is announced afresh each time
@@ -127,6 +129,7 @@ func (r *Room) hostAction(action string, data M) error {
 			r.banPlayer(p)
 		}
 		r.removePlayer(id)
+		r.checkAllLockedIn() // they may have been the last one we were waiting for
 	case "unban":
 		if err := r.unban(toInt(data["banId"], 0, 0, 1<<31-1)); err != nil {
 			return err
@@ -201,6 +204,26 @@ func (r *Room) hostAction(action string, data M) error {
 			}
 			r.addPoints(r.players[pid], delta, mcReason(r.mcRound, choice, correct))
 		}
+	// lock-in mode
+	case "lockInSetSeconds":
+		if r.liOpen {
+			return errBad("Can't change the time while the countdown is running - end it first")
+		}
+		r.liSeconds = toInt(data["seconds"], r.liSeconds, minLockInSeconds, maxLockInSeconds)
+	case "lockInStart":
+		if r.mode != "lockin" {
+			return errBad("Switch to Lock in mode first")
+		}
+		if len(r.players) == 0 {
+			return errBad("Nobody is playing")
+		}
+		r.startLockIn()
+	case "lockInEnd":
+		if !r.liOpen {
+			return errBad("The countdown isn't running")
+		}
+		r.endLockIn(lockInHost)
+
 	case "endRoom":
 		r.closed = true
 	default:
@@ -209,7 +232,7 @@ func (r *Room) hostAction(action string, data M) error {
 	return nil
 }
 
-// PlayerAction runs a contestant command ("buzz", "answer" or "avatar") for the player owning token.
+// PlayerAction runs a contestant command ("buzz", "answer", "lockIn" or "avatar") for the player owning token.
 func (r *Room) PlayerAction(token, action string, data M) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -253,6 +276,21 @@ func (r *Room) PlayerAction(token, action string, data M) error {
 			return errBad("Your answer is locked in")
 		}
 		r.mcAnswers[pid] = choice
+	case "lockIn":
+		if r.mode != "lockin" || !r.liOpen {
+			return errBad("Time's up - wait for the next question")
+		}
+		// "done": false takes it back, until the round ends.
+		done := true
+		if d, ok := data["done"].(bool); ok {
+			done = d
+		}
+		if done {
+			r.liDone[pid] = true
+			r.checkAllLockedIn()
+		} else {
+			delete(r.liDone, pid)
+		}
 	case "avatar":
 		// Looks are picked in the waiting room (or during a break), not mid-question.
 		if r.mode != "lobby" && r.mode != "break" {

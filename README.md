@@ -42,7 +42,7 @@ On the start page, **Just keep score** opens a scoreboard room at `/scoreboard?c
 ### Host controls
 - **Waiting room:** a new room opens in a waiting room. Contestants join and see who else is in; the presenter screen lists them under the join code. Press **Start game** once everyone is in, then the mode tabs appear (play starts in Buzzer mode). Late arrivals can still join after the start.
 - **Avatars:** every contestant gets a random cartoon face when they join. On their phone they can change the face (human, alien, cat, dog, bear, frog, robot), hair or hat, eyes or glasses, mouth, and pick any skin and hair/hat colour. Looks can only be changed in the waiting room or during a break. The avatar appears beside the player's name on the host page, the scoreboard and the presenter screen, and large above the name of whoever buzzed in. The drawings are built into the app (`web/static/avatar.js`), so they work offline.
-- **Mode:** switch between Buzzer, Expert round and Multiple choice at any time.
+- **Mode:** switch between Buzzer, Expert round, Multiple choice and Lock in at any time.
 - **Removing a player:** `✕` removes a contestant, and they can't join the room again under the same name or from the same phone or browser. They're listed under **Removed** below the players, and **Let back in** lifts the block. There are no accounts, so someone determined could still get in with a new name from a private window.
 - **Lock room:** **Lock room** in the top bar stops anyone new joining. They get "This room is locked". Players already in can still reload or reconnect. The presenter screen swaps the join code and QR for "🔒 Room locked". Click again to unlock.
 - **Hide scores:** tick **Hide scores from presenter & phones** under the player list to keep the standings secret. The presenter screen then lists players without scores or ranks, with no point history. Phones show `?` for the score, and a break shows names only. You still see every score on the host page. The server leaves the scores out of what it sends, so they can't be found in the page either.
@@ -84,6 +84,11 @@ On the start page, **Just keep score** opens a scoreboard room at `/scoreboard?c
   - You see the answers live.
   - **Lock answers** stops changes.
   - **Reveal X** shows the answer everywhere. Right picks get the correct-answer points, wrong picks lose the wrong-answer penalty, and no answer costs nothing.
+- **Lock in:** a countdown for questions answered off the app (on paper or out loud, as at a trivia night). Nothing is picked and no points are given, so score with the player buttons.
+  - Set the **Time** from 15 seconds to 10 minutes (or tap a preset: 30s, 1m, 2m, 3m, 5m, 10m), then **Start countdown**. The time can't be changed while it runs.
+  - Each contestant taps **I'm done** when they have their answer, and can undo it while the clock runs.
+  - The countdown (shown as m:ss above a minute) ends as soon as everyone has locked in, when time runs out, or when you press **End now**. The presenter screen shows the timer and ticks off each name as they lock in.
+  - Removing the last player you were waiting for also ends it. Switching to another mode stops the countdown.
 
 ## Tests
 

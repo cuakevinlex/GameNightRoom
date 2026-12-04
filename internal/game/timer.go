@@ -43,6 +43,13 @@ func (r *Room) scheduleExpiry() {
 	if r.closed {
 		return
 	}
+	if r.mode == "lockin" {
+		if end, ok := r.liDeadline(); ok {
+			round := r.liRound
+			r.expiry = time.AfterFunc(time.Until(end), func() { r.expireLockIn(round) })
+		}
+		return
+	}
 	if r.mode == "mc" {
 		if end, ok := r.mcDeadline(); ok {
 			round, seq := r.mcRound, r.mcOpenSeq

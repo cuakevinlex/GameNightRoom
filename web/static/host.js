@@ -86,6 +86,16 @@ function start() {
     if (b) act("mcReveal", { correct: b.dataset.reveal });
   };
 
+  // lock in
+  const saveLockInSeconds = (secs) => act("lockInSetSeconds", { seconds: secs });
+  $("#liSeconds").onchange = () => saveLockInSeconds($("#liSeconds").value);
+  $("#liPresets").onclick = (e) => {
+    const b = e.target.closest("[data-secs]");
+    if (b) saveLockInSeconds(+b.dataset.secs);
+  };
+  $("#liStart").onclick = () => act("lockInStart");
+  $("#liEnd").onclick = () => act("lockInEnd");
+
   $("#lockBtn").onclick = () => act("setLocked", { locked: !state.locked });
 
   // final results
@@ -178,8 +188,10 @@ function onState(s) {
   $("#hardBox").hidden = s.mode !== "hard";
   renderHardBox(s);
   $("#mcPanel").hidden = s.mode !== "mc";
+  $("#lockinPanel").hidden = s.mode !== "lockin";
   $("#breakPanel").hidden = s.mode !== "break";
-  $(".settings").hidden = s.mode === "break" || s.mode === "final" || lobby;
+  // The points / answer-time row; lock in has its own time setting and no points.
+  $(".settings").hidden = s.mode === "break" || s.mode === "final" || s.mode === "lockin" || lobby;
   $("#hideScores").checked = s.hideScores;
   $("#lockBtn").textContent = s.locked ? "🔒 Locked: unlock room" : "Lock room";
   $("#lockBtn").classList.toggle("primary", s.locked);
@@ -200,6 +212,7 @@ function onState(s) {
   $("#mcOneShot").checked = s.mc.oneShot;
   renderBuzzer(s);
   renderMC(s);
+  renderLockIn(s);
   renderPlayers(s);
   renderBanned(s);
   renderLog(s);
@@ -213,7 +226,7 @@ function renderLobby(s) {
   if (!lobby) return;
   const joined = s.players.length;
   $("#lobbyHint").textContent = joined
-    ? `${joined} ${joined === 1 ? "player has" : "players have"} joined. Start the game when everyone's in, then pick a mode: Buzzer, Expert round or Multiple choice.`
+    ? `${joined} ${joined === 1 ? "player has" : "players have"} joined. Start the game when everyone's in, then pick a mode: Buzzer, Expert round, Multiple choice or Lock in.`
     : "Contestants join with the room code or QR. Start the game once everyone's in.";
   $("#startGame").disabled = !joined;
   if (s.locked) $("#lobbyHint").textContent += " The room is locked, so nobody else can join.";
@@ -339,6 +352,37 @@ function renderMC(s) {
   $$("[data-reveal]").forEach((b) => (b.disabled = !m.started || !!m.correct));
 }
 
+// Lock in: the countdown, and who we're still waiting for.
+let lastLockInDone = null;
+function renderLockIn(s) {
+  const li = s.lockin;
+  if (document.activeElement !== $("#liSeconds")) $("#liSeconds").value = li.seconds;
+  $("#liSecondsText").textContent = li.seconds >= 60 ? `(${clockText(li.seconds)})` : "";
+  const running = li.open;
+  $("#liSeconds").disabled = running;
+  $("#liSeconds").closest("label").title = running ? "Locked while the countdown runs: end it first" : "15 seconds to 10 minutes";
+  $$("#liPresets [data-secs]").forEach((b) => {
+    b.disabled = running;
+    b.classList.toggle("primary", +b.dataset.secs === li.seconds);
+  });
+  $("#liStart").textContent = li.started ? "Start next question" : "Start countdown";
+  $("#liStart").disabled = running;
+  $("#liEnd").disabled = !running;
+  const ended = { all: "Everyone's locked in!", time: "Time's up", host: "Ended" }[li.ended] || "Ended";
+  $("#liStatus").innerHTML = running ? '<span class="pill live">Counting down</span>'
+    : li.started ? `<span class="pill">${ended}</span>` : '<span class="pill">Not started</span>';
+  $("#liCount").textContent = li.started ? `${li.lockedIn} / ${li.total} locked in` : "";
+  const done = new Set(li.done);
+  $("#liList").innerHTML = li.started ? s.players.map((p) => `
+    <li class="${done.has(p.id) ? "done" : ""}">${avatarSVG(p.avatar, 26)}<span class="nm">${esc(p.name)}</span>
+      <span class="st">${done.has(p.id) ? "✓ done" : running ? "thinking…" : "—"}</span></li>`).join("") : "";
+
+  // A chime when a round ends early because everyone is done (not on page load).
+  const key = li.ended === "all" ? li.round : 0;
+  if (lastLockInDone !== null && key && key !== lastLockInDone) sounds.reveal();
+  lastLockInDone = key;
+}
+
 function renderPlayers(s) {
   $("#pcount").textContent = s.players.length;
   $("#noPlayers").hidden = s.players.length > 0;
@@ -348,7 +392,9 @@ function renderPlayers(s) {
   $("#playerList").innerHTML = s.players
     .map((p) => {
       let tag = "";
-      if (s.mode === "mc" && s.mc.answers[p.id]) {
+      if (s.mode === "lockin" && s.lockin.done.includes(p.id)) {
+        tag = `<span class="tag" style="background:var(--good);color:#04140a">✓</span>`;
+      } else if (s.mode === "mc" && s.mc.answers[p.id]) {
         const a = s.mc.answers[p.id];
         tag = `<span class="tag" style="background:var(--${a.toLowerCase()})">${a}</span>`;
       } else if (isBuzzMode(s.mode) && buzzPos[p.id]) {
