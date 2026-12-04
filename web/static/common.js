@@ -222,14 +222,16 @@ const sounds = {
   wrong() { if (!playClip("wrong")) tone(160, 0, 0.45, "sawtooth", 0.12); },
   steal() { if (!playClip("steal")) { tone(440, 0, 0.12, "square", 0.12); tone(660, 0.1, 0.15, "square", 0.12); } },
   reveal() { tone(523, 0, 0.1, "triangle", 0.18); tone(659, 0.1, 0.1, "triangle", 0.18); tone(784, 0.2, 0.3, "triangle", 0.18); },
-  tick() { tone(1000, 0, 0.05, "square", 0.06); },
+  // A beep for each of the last seconds, loud enough to hear over a noisy room.
+  tick() { tone(1000, 0, 0.08, "square", 0.12); },
   timeUp() { tone(300, 0, 0.25, "square", 0.14); tone(300, 0.3, 0.25, "square", 0.14); tone(200, 0.6, 0.5, "square", 0.14); },
 };
 
 // --- answer countdown ------------------------------------------------------
 // The server sends how many ms the current answerer has left; we count down
 // locally and update every element made by timerHTML(). Pages may set
-// answerTimer.onTick (each of the last 3 seconds) and answerTimer.onEnd.
+// answerTimer.onTick (each of the last TICK_SECONDS seconds) and answerTimer.onEnd.
+const TICK_SECONDS = 5;
 const answerTimer = { key: null, deadline: 0, total: 0, lastWhole: null, ended: false, onTick: null, onEnd: null };
 
 function timerHTML() {
@@ -285,7 +287,7 @@ function tickTimer() {
   });
   if (!running) return;
   const whole = Math.ceil(left / 1000);
-  if (left > 0 && whole <= 3 && answerTimer.lastWhole !== null && whole !== answerTimer.lastWhole) answerTimer.onTick?.();
+  if (left > 0 && whole <= TICK_SECONDS && answerTimer.lastWhole !== null && whole !== answerTimer.lastWhole) answerTimer.onTick?.();
   answerTimer.lastWhole = whole;
   if (left <= 0 && !answerTimer.ended) {
     answerTimer.ended = true;
