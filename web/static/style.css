@@ -525,4 +525,5 @@ textarea:focus { border-color: var(--gold); }
 .li-phone .timer.li-clock .timer-num { font-size: clamp(4rem, 24vw, 7.5rem); -webkit-text-stroke: .14em var(--sunk); }
 .li-big { height: 34vh; min-height: 150px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 4px; background: var(--sunk);
   font-family: var(--display); font-stretch: 72%; font-weight: 900; font-size: clamp(3rem, 16vw, 5.5rem); color: var(--muted); }
-.li-done-row { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; }
+.li-locked { display: flex; align-items: center; justify-content: center; min-height: 56px; border: 1px solid var(--good); border-radius: 4px; color: var(--good); font-weight: 800; font-size: 1.15rem; background: #2fbf711a; }
+.li-undo { margin-top: 10px; background: none; border: 0; padding: 6px 10px; color: var(--muted); font: inherit; font-size: .95rem; text-decoration: underline; cursor: pointer; }

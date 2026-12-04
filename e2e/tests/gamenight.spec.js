@@ -345,11 +345,23 @@ test("lock in: the countdown ends early once everyone is done", async ({ browser
   expect(clock.y + clock.height).toBeLessThan(btn.y);
   expect(clock.height).toBeGreaterThan(btn.height * 2);
 
-  // Alice is done, changes her mind, then is done again
-  await alice.click("#doneBtn");
+  // Alice double-taps "I'm done": the second tap lands on a plain label, not Undo
+  const at = { x: btn.x + btn.width / 2, y: btn.y + btn.height / 2 };
+  await alice.touchscreen.tap(at.x, at.y);
+  await alice.touchscreen.tap(at.x, at.y);
+  await expect(alice.locator("#lockedBar")).toBeVisible();
   await expect(alice.locator("#stage .status-line")).toContainText("waiting for 1 more");
   await expect(host.locator("#liCount")).toHaveText("1 / 2 locked in");
   await expect(tv.locator(".li-names li.done")).toHaveText(["Alice✓"]);
+  // Undo sits away from the button, above it
+  const undo = await alice.locator("#unlockBtn").boundingBox();
+  expect(undo.y + undo.height).toBeLessThan(btn.y);
+  // ...and a tap on it right after locking in is ignored as a stray tap
+  await alice.click("#unlockBtn");
+  await alice.waitForTimeout(300);
+  await expect(host.locator("#liCount")).toHaveText("1 / 2 locked in");
+  // a deliberate Undo a moment later works
+  await alice.waitForTimeout(1500);
   await alice.click("#unlockBtn");
   await expect(host.locator("#liCount")).toHaveText("0 / 2 locked in");
   await alice.click("#doneBtn");

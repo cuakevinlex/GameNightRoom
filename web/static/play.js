@@ -6,6 +6,8 @@ let es = null;
 let pendingBuzzRound = null;
 let pendingAnswer = null;
 let pendingLockIn = null; // {round, done} while a lock-in tap is on its way
+let lockedInAt = 0; // when this phone last tapped "I'm done"
+const UNDO_GRACE_MS = 1500; // ignore Undo this soon after, it's a stray second tap
 // Avatar editor: what it shows, and whether that's ahead of the server.
 let myAvatar = null;
 let avatarDirty = false; // a colour is being dragged and isn't sent yet
@@ -109,13 +111,14 @@ function renderLockIn(s) {
   const li = s.lockin;
   const mine = pendingLockIn !== null && pendingLockIn.round === li.round ? pendingLockIn.done : li.mine;
   // Top: the running clock, or a big word saying why there isn't one.
-  let top = "", sub, button = "";
+  let top = "", sub, button = "", undo = false;
   if (!li.started) {
     top = "WAIT"; sub = "The host will start the countdown soon";
   } else if (li.open && mine) {
     sub = `Locked in · waiting for ${li.total - li.lockedIn} more`;
-    button = `<div class="li-done-row"><span class="pill live">✓ Locked in</span>
-      <button class="btn ghost" id="unlockBtn">Not done yet? Undo</button></div>`;
+    // Where the button was: a plain label, so a second tap there does nothing.
+    button = `<div class="li-locked" id="lockedBar">✓ Locked in</div>`;
+    undo = true;
   } else if (li.open) {
     sub = "Tap the button when you've got your answer";
     button = `<button class="btn primary big block" id="doneBtn">I'm done</button>`;
@@ -128,17 +131,24 @@ function renderLockIn(s) {
       <div class="li-mid">
         <div class="status-line">${esc(sub)}</div>
         ${li.open ? `<div class="muted">${li.lockedIn} / ${li.total} locked in</div>` : ""}
+        ${undo ? `<button class="li-undo" id="unlockBtn">Not done yet? Undo</button>` : ""}
       </div>
       <div class="li-bottom">${button}</div>
     </div>`;
-  if ($("#doneBtn")) $("#doneBtn").addEventListener("pointerdown", () => setLockIn(true));
-  if ($("#unlockBtn")) $("#unlockBtn").onclick = () => setLockIn(false);
+  // "click", not "pointerdown": the tap has fully ended before the screen changes,
+  // so its release can't land on anything drawn in the button's place.
+  if ($("#doneBtn")) $("#doneBtn").onclick = () => setLockIn(true);
+  if ($("#unlockBtn")) $("#unlockBtn").onclick = () => {
+    if (performance.now() - lockedInAt < UNDO_GRACE_MS) return; // a double tap on "I'm done"
+    setLockIn(false);
+  };
 }
 
 function setLockIn(done) {
   const li = state && state.lockin;
   if (!li || state.mode !== "lockin" || !li.open) return;
   pendingLockIn = { round: li.round, done };
+  if (done) lockedInAt = performance.now();
   if (navigator.vibrate) navigator.vibrate(done ? 60 : 20);
   render();
   playerAct("lockIn", { done }).catch((err) => {
