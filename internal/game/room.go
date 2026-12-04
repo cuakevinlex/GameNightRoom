@@ -48,6 +48,7 @@ type buzz struct {
 type Room struct {
 	mu        sync.Mutex
 	changedCh chan struct{} // closed and replaced on every change, waking all watchers
+	onChange  func()        // set by the Store: asks for the rooms to be saved (must not block)
 
 	code      string
 	kind      string // KindGame or KindScoreboard (see scoreboard.go)
@@ -242,6 +243,9 @@ func (r *Room) changed() {
 	r.touched = time.Now()
 	close(r.changedCh)
 	r.changedCh = make(chan struct{})
+	if r.onChange != nil {
+		r.onChange()
+	}
 }
 
 func (r *Room) resetBuzzer(open bool) {

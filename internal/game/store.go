@@ -14,11 +14,12 @@ type Store struct {
 	mu    sync.Mutex
 	rooms map[string]*Room
 	ttl   time.Duration
+	dirty chan struct{} // a room changed since the last save (see persist.go)
 }
 
 // NewStore returns a Store whose rooms expire after ttl without activity.
 func NewStore(ttl time.Duration) *Store {
-	return &Store{rooms: map[string]*Room{}, ttl: ttl}
+	return &Store{rooms: map[string]*Room{}, ttl: ttl, dirty: make(chan struct{}, 1)}
 }
 
 // Create makes a room with a fresh, unused code. The room starts in the
@@ -39,7 +40,9 @@ func (s *Store) create(kind string) *Room {
 			if kind == KindScoreboard {
 				r.makeScoreboard()
 			}
+			r.onChange = s.markDirty
 			s.rooms[code] = r
+			s.markDirty()
 			return r
 		}
 	}
@@ -65,6 +68,7 @@ func (s *Store) Delete(code string) {
 	s.mu.Unlock()
 	if r != nil {
 		r.close()
+		s.markDirty()
 	}
 }
 

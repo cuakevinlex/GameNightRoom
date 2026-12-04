@@ -16,8 +16,14 @@ endif
 
 .PHONY: run test e2e check
 
+# Rooms are saved to data/rooms.json (mounted into the container), so stopping
+# and starting again picks up where the game left off. Delete it for a clean slate.
+DATA_DIR ?= $(CURDIR)/data
+
 run: ## build and run the app on http://localhost:8000 (and the Wi-Fi address it prints)
-	docker build -t gamenight . && docker run --rm -p $(PORT):8000 -e LAN_HOST=$(LAN_HOST) -e PUBLIC_PORT=$(PORT) gamenight
+	mkdir -p "$(DATA_DIR)"
+	docker build -t gamenight . && docker run --rm -p $(PORT):8000 -e LAN_HOST=$(LAN_HOST) -e PUBLIC_PORT=$(PORT) \
+		-u "$$(id -u):$$(id -g)" -v "$(DATA_DIR)":/data -e STATE_FILE=/data/rooms.json gamenight
 
 test: ## Go unit tests (with the race detector)
 	docker run --rm -v "$(CURDIR)":/src -w /src -e GOFLAGS=-buildvcs=false $(GO_IMAGE) \
