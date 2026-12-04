@@ -165,6 +165,15 @@ test("host can lock buzzers and adjust scores by hand", async ({ browser }) => {
   await hostRow(host, "Alice").locator('[data-act="plus"]').click();
   await hostRow(host, "Alice").locator('[data-act="minus"]').click();
   await expect(alice.locator("#myScore")).toHaveText("5"); // the −/+ buttons step by 5
+
+  // quick +1 to +4 buttons, with no minus counterparts
+  const row = hostRow(host, "Alice");
+  await expect(row.locator('[data-act="add"]')).toHaveText(["+1", "+2", "+3", "+4"]);
+  await expect(row.locator('[data-act="minus"]')).toHaveCount(1);
+  await row.locator('[data-n="1"]').click();
+  await expect(alice.locator("#myScore")).toHaveText("6");
+  await row.locator('[data-n="4"]').click();
+  await expect(alice.locator("#myScore")).toHaveText("10");
 });
 
 test("expert round: owner +5, steal +10 with one buzzer and lockout, wrong -5", async ({ browser }) => {

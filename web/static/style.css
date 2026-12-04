@@ -208,6 +208,11 @@ label { font-size: .88rem; color: var(--muted); display: block; margin-bottom: 6
 .plist .btn.small.bad:hover { background: #ff4b3e1f; }
 .plist .btn.small.good { background: transparent; color: var(--good); border-color: #2fbf7155; }
 .plist .btn.small.good:hover { background: #2fbf711f; }
+.plist .btn.small.quick { min-width: 30px; padding: 4px 5px; }
+/* the score buttons drop to their own line when the row is too narrow, so names stay readable */
+.plist li { flex-wrap: wrap; }
+.plist li .name { min-width: 5em; }
+.plist .pbtns { display: flex; gap: 6px; margin-left: auto; }
 .qr { background: #fff; border-radius: 2px; padding: 5px; width: 116px; }
 .qr svg { display: block; width: 100%; height: auto; }
 .kbd { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .72rem; font-weight: 600; opacity: .65; border: 1px solid currentColor; border-radius: 2px; padding: 0 4px; margin-left: 4px; }
