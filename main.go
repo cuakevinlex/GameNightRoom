@@ -9,7 +9,9 @@
 //	internal/server  HTTP API, live event stream (SSE), CORS, static files
 //	web              the frontend, embedded into the binary
 //
-// All state is kept in memory, so restarting the server clears every room.
+// Rooms are kept in memory. With -state (or STATE_FILE) they are also saved
+// to a JSON file and loaded again on the next start, so a restart doesn't
+// lose the game. Without it, restarting the server clears every room.
 package main
 
 import (
@@ -20,8 +22,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"gamenightroom/internal/game"
@@ -32,6 +36,7 @@ import (
 const (
 	roomTTL      = 12 * time.Hour // rooms idle this long are removed
 	janitorEvery = 5 * time.Minute
+	saveEvery    = time.Second // with -state: the most often the file is rewritten
 )
 
 func main() {
@@ -47,10 +52,30 @@ func main() {
 	lanHost := flag.String("lan-host", os.Getenv("LAN_HOST"),
 		"this computer's address on the local network, for join links and QR codes (or LAN_HOST env var; detected automatically outside Docker)")
 	publicPort := flag.Int("public-port", envInt("PUBLIC_PORT", 0), "port other devices use to reach this server, if different (e.g. Docker -p 9000:8000)")
+	statePath := flag.String("state", os.Getenv("STATE_FILE"),
+		"JSON file to save rooms to and load them from on start, e.g. data/rooms.json (or STATE_FILE env var; default: don't save)")
 	flag.Parse()
 
+	// Stop cleanly on Ctrl+C or `docker stop`, so the rooms get saved one last time.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	store := game.NewStore(roomTTL)
-	go store.RunJanitor(context.Background(), janitorEvery)
+	saverDone := make(chan struct{})
+	if *statePath != "" {
+		n, err := store.Load(*statePath)
+		if err != nil {
+			log.Fatalf("can't load saved rooms: %v\n(move the file away to start with no rooms)", err)
+		}
+		fmt.Printf("Loaded %d saved room(s) from %s\n", n, *statePath)
+		go func() {
+			store.RunSaver(ctx, *statePath, saveEvery, log.Printf)
+			close(saverDone)
+		}()
+	} else {
+		close(saverDone)
+	}
+	go store.RunJanitor(ctx, janitorEvery)
 
 	if *publicPort == 0 {
 		*publicPort = *port
@@ -92,7 +117,18 @@ func main() {
 	if strings.TrimSpace(*cors) != "" {
 		fmt.Printf("  Cross-origin API access allowed for: %s\n", *cors)
 	}
-	log.Fatal(srv.ListenAndServe())
+	if *statePath != "" {
+		fmt.Printf("  Saving rooms to: %s\n", *statePath)
+	}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatal(err)
+		}
+	}()
+	<-ctx.Done()
+	stop()
+	srv.Close() // live event streams never end on their own, so don't wait for them
+	<-saverDone // the saver writes the file one last time
 }
 
 func envInt(name string, def int) int {

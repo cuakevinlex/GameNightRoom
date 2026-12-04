@@ -23,6 +23,19 @@ Open `http://localhost:8000` and click **Start a new room**. Phones on the same 
 
 To get a single binary to copy to a server: `CGO_ENABLED=0 go build -o gamenight .`
 
+### Keeping rooms across restarts
+
+Add `-state <file>` (or set `STATE_FILE`) and the server saves every room to that JSON file, at most once a second and once more when it stops (Ctrl+C or `docker stop`). On the next start it loads them again. Phones, the host page and the presenter screen reconnect by themselves, because the file keeps the tokens their browsers hold.
+```bash
+go run . -state data/rooms.json
+make run                 # Docker: saves to ./data/rooms.json, already set up
+```
+- **What's kept:** players, scores, avatars, the point log (Undo still works), all settings, removed players, the room lock, hidden scores, the mode, final-results progress and scoreboard rounds.
+- **What isn't:** a question in progress. After a restart the buzzer queue is empty, a multiple-choice question has to be started again, and a lock-in countdown has stopped.
+- Rooms idle for 12 hours are dropped as usual, also when loading.
+- The file holds the room secrets (host and player tokens), so keep it on the machine running the server. `data/` is git-ignored. Delete the file to start with no rooms.
+- If the file can't be read (for example it was edited by hand and broken), the server refuses to start rather than overwrite it, and says so.
+
 ## The three views
 
 | View | URL | Who |
@@ -101,7 +114,7 @@ make check  # both
 ```
 
 - **On GitHub:** `.github/workflows/test.yml` runs `make test` and `make e2e` on every pull request and every push to `main`. If the browser tests fail, the Playwright results are attached to the run. Dependabot (`.github/dependabot.yml`) checks weekly for a newer Go image in the `Dockerfile` and for Go module updates, and monthly for the workflow's actions. Its PRs run the same tests. The unit tests use the Go version from the `Dockerfile`, so one bump updates everything.
-- **Unit tests:** `internal/game/game_test.go` and `internal/server/server_test.go`.
+- **Unit tests:** `internal/game/*_test.go` (rules, scoreboard, lock in, saving and loading) and `internal/server/server_test.go`.
 - **End-to-end tests:** `e2e/tests/gamenight.spec.js`. `e2e/run.sh` builds the app image, starts it, and runs Playwright against it.
   - To test an already-running server instead, use `cd e2e && npm ci && npx playwright install chromium && BASE_URL=http://localhost:8000 npx playwright test`.
 
@@ -130,7 +143,7 @@ For a permanent hostname, create a named tunnel (`cloudflared tunnel create game
 
 Notes for Cloudflare:
 - The server pings every live connection every 15 seconds. That keeps them under Cloudflare's 100-second idle timeout.
-- Run **one** backend instance. Rooms live in memory, so restarting the backend ends every room. Rooms idle for 12 hours are cleaned up automatically.
+- Run **one** backend instance. Rooms live in memory, so restarting the backend ends every room unless you run it with `-state` (see [Keeping rooms across restarts](#keeping-rooms-across-restarts)). Rooms idle for 12 hours are cleaned up automatically.
 - QR codes and join links point to whichever site served the page, which is the Pages URL in option B.
 
 ## Notes
