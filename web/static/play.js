@@ -5,6 +5,7 @@ let es = null;
 // Optimistic local state so taps feel instant before the server echoes back.
 let pendingBuzzRound = null;
 let pendingAnswer = null;
+let pendingLockIn = null; // {round, done} while a lock-in tap is on its way
 // Avatar editor: what it shows, and whether that's ahead of the server.
 let myAvatar = null;
 let avatarDirty = false; // a colour is being dragged and isn't sent yet
@@ -73,6 +74,8 @@ function onState(s) {
   const prev = state;
   state = s;
   if ((prev && prev.mc.round !== s.mc.round) || s.mc.mine === pendingAnswer) pendingAnswer = null;
+  const li = s.lockin;
+  if (pendingLockIn && (li.round !== pendingLockIn.round || li.mine === pendingLockIn.done || !li.open)) pendingLockIn = null;
   render();
 }
 
@@ -94,8 +97,48 @@ function render() {
   else if (isBuzzMode(s.mode)) renderBuzzer(s);
   else if (s.mode === "break") renderBreak(s);
   else if (s.mode === "final") renderFinal(s);
+  else if (s.mode === "lockin") renderLockIn(s);
   else renderMC(s);
   syncTimerFor(s);
+}
+
+// Lock in: answer however the host says (paper, out loud), then tap "I'm done".
+// The countdown ends early once everyone has.
+function renderLockIn(s) {
+  const li = s.lockin;
+  const mine = pendingLockIn !== null && pendingLockIn.round === li.round ? pendingLockIn.done : li.mine;
+  let cls, label, sub, undo = false;
+  if (!li.started) {
+    cls = "locked"; label = "WAIT"; sub = "The host will start the countdown soon";
+  } else if (li.open && mine) {
+    cls = "win"; label = "✓"; sub = `Locked in · waiting for ${li.total - li.lockedIn} more`; undo = true;
+  } else if (li.open) {
+    cls = "armed"; label = "I'M DONE"; sub = "Tap when you've got your answer";
+  } else {
+    cls = "locked";
+    label = li.ended === "all" ? "ALL IN" : li.ended === "time" ? "TIME" : "DONE";
+    sub = li.ended === "all" ? "Everyone's locked in!" : li.ended === "time" ? "Time's up!" : "The host ended the countdown";
+  }
+  $("#stage").innerHTML = `<button class="buzz ${cls}" id="doneBtn" aria-label="I'm done">${label}</button>
+    <div class="status-line">${esc(sub)}</div>
+    ${li.open ? `<div class="muted">${li.lockedIn} / ${li.total} locked in</div>` : ""}
+    ${undo ? `<button class="btn small ghost" id="unlockBtn">Not done yet? Undo</button>` : ""}
+    ${li.open ? timerHTML() : ""}`;
+  if (cls === "armed") $("#doneBtn").addEventListener("pointerdown", () => setLockIn(true));
+  if (undo) $("#unlockBtn").onclick = () => setLockIn(false);
+}
+
+function setLockIn(done) {
+  const li = state && state.lockin;
+  if (!li || state.mode !== "lockin" || !li.open) return;
+  pendingLockIn = { round: li.round, done };
+  if (navigator.vibrate) navigator.vibrate(done ? 60 : 20);
+  render();
+  playerAct("lockIn", { done }).catch((err) => {
+    pendingLockIn = null;
+    toast(err.message);
+    render();
+  });
 }
 
 function renderBuzzer(s) {
@@ -162,6 +205,7 @@ function buzz(e) {
 
 document.addEventListener("keydown", (e) => {
   if (e.code === "Space" && !e.target.matches("input") && state && isBuzzMode(state.mode)) buzz(e);
+  if (e.code === "Space" && !e.target.matches("input") && state && state.mode === "lockin" && !state.lockin.mine) { e.preventDefault(); setLockIn(true); }
   if (state && state.mode === "mc" && !e.target.matches("input")) {
     const k = e.key.toUpperCase();
     if (state.mc.choices.includes(k)) answer(k);

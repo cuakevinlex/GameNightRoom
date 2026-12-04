@@ -66,6 +66,7 @@ function onState(s) {
   else if (isBuzzMode(s.mode)) renderBuzzer(s);
   else if (s.mode === "break") renderBreak(s);
   else if (s.mode === "final") renderFinal(s);
+  else if (s.mode === "lockin") renderLockIn(s);
   else renderMC(s);
   renderBoard(s);
   renderHistory(s.log || []);
@@ -168,6 +169,30 @@ function renderMC(s) {
     ${m.open ? timerHTML() : ""}
     <div class="count">${status}</div>`;
   setStage("mc:" + html, html);
+}
+
+// Lock in: the countdown, big, and everyone's name ticked off as they finish.
+let lastLockInDone = null;
+function renderLockIn(s) {
+  const li = s.lockin;
+  const key = li.ended === "all" ? li.round : 0;
+  if (lastLockInDone !== null && key && key !== lastLockInDone) sounds.reveal();
+  lastLockInDone = key;
+  if (!li.started) {
+    setStage("li:none", `<div class="hint">Get ready…</div>`);
+    return;
+  }
+  const done = new Set(li.done);
+  const headline = li.open ? `<div class="sub">Tap <b>I'm done</b> on your phone when you've got it</div>`
+    : li.ended === "all" ? `<div class="hint live pop">Everyone's locked in!</div>`
+    : li.ended === "time" ? `<div class="hint pop">Time's up!</div>`
+    : `<div class="hint">Pens down</div>`;
+  const html = `${headline}
+    ${li.open ? timerHTML() : ""}
+    <div class="count">${li.lockedIn} / ${li.total} locked in</div>
+    <ul class="lobby-names li-names">${s.players.map((p) => `
+      <li class="${done.has(p.id) ? "done" : ""}">${avatarSVG(p.avatar, 56)}${esc(p.name)}${done.has(p.id) ? '<span class="li-check">✓</span>' : ""}</li>`).join("")}</ul>`;
+  setStage("li:" + html, html);
 }
 
 function renderBoard(s) {

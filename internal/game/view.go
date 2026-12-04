@@ -178,6 +178,7 @@ func (r *Room) view(role, pid string) M {
 		"players":    players,
 		"buzzer":     buzzer,
 		"mc":         mc,
+		"lockin":     r.lockInView(role, pid),
 		"hideScores": r.hideScores,
 		"locked":     r.locked,
 	}

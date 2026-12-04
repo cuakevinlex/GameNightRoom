@@ -495,3 +495,20 @@ textarea:focus { border-color: var(--gold); }
 .banned li { display: flex; align-items: center; gap: 10px; padding: 6px 2px; border-bottom: 1px solid var(--line); color: var(--muted); }
 .banned li .name { text-decoration: line-through; }
 .banned li .btn { margin-left: auto; }
+
+/* lock in: a countdown that ends once everyone taps "I'm done" */
+.lockin-time { margin-top: 12px; }
+.lockin-time b { font-weight: 650; }
+.li-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+#lockinPanel .timer { margin: 12px 0; width: 100%; }
+.li-list { list-style: none; padding: 0; margin: 8px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px; }
+.li-list li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 2px; opacity: .6; }
+.li-list li .nm { flex: 1; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.li-list li .st { font-size: .85rem; color: var(--muted); }
+.li-list li.done { opacity: 1; border-color: var(--good); }
+.li-list li.done .st { color: var(--good); font-weight: 700; }
+.li-names li { position: relative; opacity: .45; transition: opacity .3s, border-color .3s; }
+.li-names li.done { opacity: 1; border-color: var(--good); }
+.li-check { position: absolute; top: 4px; right: 8px; color: var(--good); font-weight: 900; }
+#unlockBtn { margin-top: 10px; }
+#lockinPanel .row + .row { margin-top: 10px; }
