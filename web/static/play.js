@@ -103,29 +103,36 @@ function render() {
 }
 
 // Lock in: answer however the host says (paper, out loud), then tap "I'm done".
-// The countdown ends early once everyone has.
+// The countdown ends early once everyone has. The clock is the big thing on
+// screen; the button is a small one at the bottom.
 function renderLockIn(s) {
   const li = s.lockin;
   const mine = pendingLockIn !== null && pendingLockIn.round === li.round ? pendingLockIn.done : li.mine;
-  let cls, label, sub, undo = false;
+  // Top: the running clock, or a big word saying why there isn't one.
+  let top = "", sub, button = "";
   if (!li.started) {
-    cls = "locked"; label = "WAIT"; sub = "The host will start the countdown soon";
+    top = "WAIT"; sub = "The host will start the countdown soon";
   } else if (li.open && mine) {
-    cls = "win"; label = "✓"; sub = `Locked in · waiting for ${li.total - li.lockedIn} more`; undo = true;
+    sub = `Locked in · waiting for ${li.total - li.lockedIn} more`;
+    button = `<div class="li-done-row"><span class="pill live">✓ Locked in</span>
+      <button class="btn ghost" id="unlockBtn">Not done yet? Undo</button></div>`;
   } else if (li.open) {
-    cls = "armed"; label = "I'M DONE"; sub = "Tap when you've got your answer";
+    sub = "Tap the button when you've got your answer";
+    button = `<button class="btn primary big block" id="doneBtn">I'm done</button>`;
   } else {
-    cls = "locked";
-    label = li.ended === "all" ? "ALL IN" : li.ended === "time" ? "TIME" : "DONE";
+    top = li.ended === "all" ? "ALL IN" : li.ended === "time" ? "TIME'S UP" : "DONE";
     sub = li.ended === "all" ? "Everyone's locked in!" : li.ended === "time" ? "Time's up!" : "The host ended the countdown";
   }
-  $("#stage").innerHTML = `<button class="buzz ${cls}" id="doneBtn" aria-label="I'm done">${label}</button>
-    <div class="status-line">${esc(sub)}</div>
-    ${li.open ? `<div class="muted">${li.lockedIn} / ${li.total} locked in</div>` : ""}
-    ${undo ? `<button class="btn small ghost" id="unlockBtn">Not done yet? Undo</button>` : ""}
-    ${li.open ? timerHTML() : ""}`;
-  if (cls === "armed") $("#doneBtn").addEventListener("pointerdown", () => setLockIn(true));
-  if (undo) $("#unlockBtn").onclick = () => setLockIn(false);
+  $("#stage").innerHTML = `<div class="li-phone">
+      ${li.open ? timerHTML().replace('class="timer"', 'class="timer li-clock"') : `<div class="li-big" id="liBig">${top}</div>`}
+      <div class="li-mid">
+        <div class="status-line">${esc(sub)}</div>
+        ${li.open ? `<div class="muted">${li.lockedIn} / ${li.total} locked in</div>` : ""}
+      </div>
+      <div class="li-bottom">${button}</div>
+    </div>`;
+  if ($("#doneBtn")) $("#doneBtn").addEventListener("pointerdown", () => setLockIn(true));
+  if ($("#unlockBtn")) $("#unlockBtn").onclick = () => setLockIn(false);
 }
 
 function setLockIn(done) {

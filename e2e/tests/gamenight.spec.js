@@ -323,11 +323,18 @@ test("lock in: the countdown ends early once everyone is done", async ({ browser
   await expect(host.locator("#liSeconds")).toHaveValue("600");
   await setNumber(host, "#liSeconds", 90);
   await expect(host.locator("#liSecondsText")).toHaveText("(1:30)");
-  await expect(alice.locator("#doneBtn")).toHaveText("WAIT");
+  await expect(alice.locator("#liBig")).toHaveText("WAIT");
+  await expect(alice.locator("#doneBtn")).toHaveCount(0);
 
   await host.click("#liStart");
   for (const page of [alice, tv, host]) await expect(page.locator("[data-countdown]:visible")).toContainText(/^1:(2\d|30)$/);
   await expect(host.locator("#liSeconds")).toBeDisabled();
+
+  // phones: the big clock on top, the small "I'm done" button below it
+  const clock = await alice.locator(".li-clock").boundingBox();
+  const btn = await alice.locator("#doneBtn").boundingBox();
+  expect(clock.y + clock.height).toBeLessThan(btn.y);
+  expect(clock.height).toBeGreaterThan(btn.height * 2);
 
   // Alice is done, changes her mind, then is done again
   await alice.click("#doneBtn");
@@ -342,13 +349,13 @@ test("lock in: the countdown ends early once everyone is done", async ({ browser
   await bob.click("#doneBtn");
   await expect(host.locator("#liStatus")).toContainText("Everyone's locked in!");
   await expect(tv.locator("#stage")).toContainText("Everyone's locked in!");
-  await expect(bob.locator("#doneBtn")).toHaveText("ALL IN");
+  await expect(bob.locator("#liBig")).toHaveText("ALL IN");
   await expect(tv.locator("[data-countdown]")).toHaveCount(0);
   await expect(host.locator("#liSeconds")).toBeEnabled();
 
   // next question: fresh round, the host can end it early
   await host.click("#liStart");
-  await expect(bob.locator("#doneBtn")).toHaveText("I'M DONE");
+  await expect(bob.locator("#doneBtn")).toHaveText("I'm done");
   await host.click("#liEnd");
   await expect(bob.locator("#stage .status-line")).toHaveText("The host ended the countdown");
 });

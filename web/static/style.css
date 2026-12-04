@@ -510,5 +510,14 @@ textarea:focus { border-color: var(--gold); }
 .li-names li { position: relative; opacity: .45; transition: opacity .3s, border-color .3s; }
 .li-names li.done { opacity: 1; border-color: var(--good); }
 .li-check { position: absolute; top: 4px; right: 8px; color: var(--good); font-weight: 900; }
-#unlockBtn { margin-top: 10px; }
 #lockinPanel .row + .row { margin-top: 10px; }
+
+/* lock in on the phone: big clock on top, small button at the bottom */
+.li-phone { flex: 1; width: 100%; display: flex; flex-direction: column; align-items: stretch; gap: 18px; }
+.li-phone .li-mid { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 6px; }
+.li-phone .li-bottom { min-height: 56px; }
+.li-phone .timer.li-clock { width: 100%; height: 34vh; min-height: 150px; margin: 0; border-radius: 4px; }
+.li-phone .timer.li-clock .timer-num { font-size: clamp(4rem, 24vw, 7.5rem); -webkit-text-stroke: .14em var(--sunk); }
+.li-big { height: 34vh; min-height: 150px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 4px; background: var(--sunk);
+  font-family: var(--display); font-stretch: 72%; font-weight: 900; font-size: clamp(3rem, 16vw, 5.5rem); color: var(--muted); }
+.li-done-row { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; }
