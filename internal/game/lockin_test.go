@@ -112,10 +112,14 @@ func TestLockInSeconds(t *testing.T) {
 	if got := lockIn(r)["seconds"]; got != defaultLockInSeconds {
 		t.Fatalf("default = %v", got)
 	}
-	for in, want := range map[any]int{5: 15, 9999: 600, 90: 90, "120": 120} {
-		host(t, r, "lockInSetSeconds", M{"seconds": in})
-		if got := lockIn(r)["seconds"]; got != want {
-			t.Fatalf("seconds %v -> %v, want %d", in, got, want)
+	// A slice, not a map: the order matters, the last one is the time the countdown uses.
+	for _, c := range []struct {
+		in   any
+		want int
+	}{{5, 15}, {9999, 600}, {90, 90}, {"120", 120}} {
+		host(t, r, "lockInSetSeconds", M{"seconds": c.in})
+		if got := lockIn(r)["seconds"]; got != c.want {
+			t.Fatalf("seconds %v -> %v, want %d", c.in, got, c.want)
 		}
 	}
 	host(t, r, "lockInStart", nil)
