@@ -3,6 +3,7 @@ package game
 import (
 	"reflect"
 	"testing"
+	"time"
 )
 
 func setScores(t *testing.T, r *Room, ps []tp, scores ...int) {
@@ -197,6 +198,83 @@ func TestFinalTiesAndPlay(t *testing.T) {
 	if err := play(r, ps[0], "avatar", M{"avatar": M{}}); err == nil {
 		t.Fatal("looks can't change on the results screen")
 	}
+}
+
+// Correcting a score can change who holds which place. That never announces
+// anyone by itself, and never takes back someone who is already out.
+func TestFinalCorrectionsAnnounceNobody(t *testing.T) {
+	r, ps := newGame(t, "Ann", "Bob", "Cat", "Dan")
+	setScores(t, r, ps, 40, 30, 20, 10)
+	host(t, r, "setMode", M{"mode": "final"})
+	onScreen := func(want ...string) {
+		t.Helper()
+		if got := finalNames(view(r, RoleDisplay, "")); !reflect.DeepEqual(got, want) {
+			t.Fatalf("on screen: %v, want %v", got, want)
+		}
+	}
+	next := func() any { return view(r, RoleHost, "")["final"].(M)["next"] }
+
+	host(t, r, "finalReveal", nil)
+	onScreen("Cat")
+	host(t, r, "setScore", M{"playerId": ps[2].id, "score": 30}) // now level with Bob
+	onScreen("Cat")
+	if next() != 2 {
+		t.Fatalf("next = %v, want 2nd place", next())
+	}
+	host(t, r, "setScore", M{"playerId": ps[2].id, "score": 5}) // below Dan, who is now 3rd
+	onScreen("Cat")
+	if next() != 3 {
+		t.Fatalf("next = %v, want 3rd place", next())
+	}
+	host(t, r, "finalReveal", nil)
+	onScreen("Dan", "Cat")
+	host(t, r, "finalReveal", nil)
+	onScreen("Bob", "Dan", "Cat")
+	host(t, r, "finalReveal", nil)
+	onScreen("Ann", "Bob", "Dan", "Cat")
+
+	// Once everyone is out, they stay out, whatever is corrected.
+	host(t, r, "setScore", M{"playerId": ps[2].id, "score": 50})
+	onScreen("Cat", "Ann", "Bob", "Dan")
+	if f := view(r, RoleHost, "")["final"].(M); f["next"] != nil || f["shown"] != 3 {
+		t.Fatalf("host: %v", f)
+	}
+}
+
+// The last hidden player on the podium can be corrected off it. They and everyone
+// below still wait for the host, also after a restart.
+func TestFinalCorrectionOffThePodium(t *testing.T) {
+	s := NewStore(time.Hour)
+	r := mustCreate(t, s)
+	var ps []tp
+	for _, n := range []string{"Win", "Zoe", "Xan", "Yas", "Dan"} {
+		ps = append(ps, joinTP(t, r, n))
+	}
+	host(t, r, "startGame", nil)
+	setScores(t, r, ps, 40, 30, 20, 20, 10)
+	host(t, r, "setMode", M{"mode": "final"})
+	host(t, r, "finalReveal", nil) // Xan and Yas
+	host(t, r, "finalReveal", nil) // Zoe
+	host(t, r, "setScore", M{"playerId": ps[0].id, "score": 5})
+
+	check := func(r *Room, done bool, want ...string) {
+		t.Helper()
+		v := view(r, RoleDisplay, "")
+		if got := finalNames(v); !reflect.DeepEqual(got, want) || v["final"].(M)["done"] != done {
+			t.Fatalf("on screen: %v (done %v), want %v (%v)", got, v["final"].(M)["done"], want, done)
+		}
+		if f := view(r, RoleHost, "")["final"].(M); f["next"] != nil || f["done"] != done {
+			t.Fatalf("host: %v", f)
+		}
+	}
+	check(r, false, "Zoe", "Xan", "Yas")
+	check(mustGet(t, reload(t, s), r.Code()), false, "Zoe", "Xan", "Yas")
+
+	host(t, r, "finalReveal", nil)
+	check(r, true, "Zoe", "Xan", "Yas", "Dan", "Win")
+	joinTP(t, r, "Late") // doesn't start the announcement again
+	check(r, true, "Zoe", "Xan", "Yas", "Dan", "Win", "Late")
+	check(mustGet(t, reload(t, s), r.Code()), true, "Zoe", "Xan", "Yas", "Dan", "Win", "Late")
 }
 
 func TestFinalNeedsStartedGame(t *testing.T) {

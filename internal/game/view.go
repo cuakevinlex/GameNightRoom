@@ -1,7 +1,9 @@
 package game
 
+import "time"
+
 // Watcher follows a room's state for one role. Create it with Room.Watch and
-// always call Close when done.
+// always call Close (once) when done.
 type Watcher struct {
 	room *Room
 	role string
@@ -13,39 +15,40 @@ type Watcher struct {
 // player token; displays need nothing. A player watcher marks them online.
 func (r *Room) Watch(role, token string) (*Watcher, error) {
 	w := &Watcher{room: r, role: role, last: -1}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	switch role {
 	case RoleHost:
 		if !r.IsHost(token) {
 			return nil, &Error{"unauthorized", KindForbidden}
 		}
 	case RolePlayer:
-		r.mu.Lock()
-		defer r.mu.Unlock()
 		pid := r.tokens[token]
 		if pid == "" || token == "" {
 			return nil, &Error{"unauthorized", KindForbidden}
 		}
 		w.pid = pid
-		r.players[pid].conns++
-		r.changed()
+		p := r.players[pid]
+		p.conns++
+		p.seen = time.Now()
+		r.connChanged()
 	case RoleDisplay:
 	default:
 		return nil, errBad("bad role")
 	}
+	r.watchers++
 	return w, nil
 }
 
 // Close releases the watcher (a player is shown offline when no watchers remain).
 func (w *Watcher) Close() {
-	if w.pid == "" {
-		return
-	}
 	r := w.room
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.watchers--
 	if p := r.players[w.pid]; p != nil {
 		p.conns--
-		r.changed()
+		r.connChanged()
 	}
 }
 
@@ -55,14 +58,33 @@ func (w *Watcher) Next() (state M, wake <-chan struct{}) {
 	r := w.room
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.version != w.last {
+	version := r.version
+	if w.role == RoleHost {
+		version += r.connSeq
+	}
+	if version != w.last {
 		state = r.view(w.role, w.pid)
-		w.last = r.version
+		w.last = version
 	}
 	return state, r.changedCh
 }
 
+// SilentFor is how long a player's phone has given no sign of life: no tap, and
+// no answer to the live stream's pings (the "pong" action). 0 for other roles.
+func (w *Watcher) SilentFor() time.Duration {
+	r := w.room
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if p := r.players[w.pid]; p != nil {
+		return time.Since(p.seen)
+	}
+	return 0
+}
+
 // view builds the state each role is allowed to see. Caller holds r.mu.
+//
+// Phones only get what they show. Every change goes to every phone, so a part
+// that grows with the number of players would cost its square in traffic.
 func (r *Room) view(role, pid string) M {
 	if r.closed {
 		return M{"ended": true, "reason": "closed"}
@@ -75,32 +97,34 @@ func (r *Room) view(role, pid string) M {
 		return r.scoreboardView(role)
 	}
 
-	var queue []M
-	if len(r.buzzes) > 0 {
-		first := r.buzzes[0].at
-		for _, b := range r.buzzes {
-			queue = append(queue, M{
-				"id":       b.id,
-				"name":     r.players[b.id].name,
-				"ms":       b.at.Sub(first).Milliseconds(),
-				"status":   nullable(b.status),
-				"timedOut": b.timedOut,
-				"steal":    r.isSteal(b.id),
-				"points":   r.correctPoints(b.id), // what a correct answer is worth
-			})
+	cur := r.currentBuzz()
+	queue := []M{}
+	for i, b := range r.buzzes {
+		if role == RolePlayer && b.id != pid && b != cur {
+			continue // a phone shows its own buzz and whoever is answering
 		}
-	}
-	if queue == nil {
-		queue = []M{}
+		queue = append(queue, M{
+			"id":       b.id,
+			"pos":      i + 1,
+			"name":     r.players[b.id].name,
+			"ms":       b.at.Sub(r.buzzes[0].at).Milliseconds(),
+			"status":   nullable(b.status),
+			"timedOut": b.timedOut,
+			"steal":    r.isSteal(b.id),
+			"points":   r.correctPoints(b.id), // what a correct answer is worth
+		})
 	}
 	buzzer := M{
 		"open": r.buzzOpen, "round": r.buzzRound, "queue": queue,
 		"current": nil, "currentStatus": nil, "currentSteal": false, "timer": r.timerView(),
 		// expert round ("hard" mode)
-		"owner": nullable(r.owner), "ownerPoints": r.ownerPoints, "stealPoints": r.stealPoints,
+		"owner": nullable(r.owner), "ownerName": nil, "ownerPoints": r.ownerPoints, "stealPoints": r.stealPoints,
 		"hardPenalty": r.hardPenalty, "wrongPenalty": r.wrongPenalty(),
 	}
-	if cur := r.currentBuzz(); cur != nil {
+	if o := r.players[r.owner]; o != nil {
+		buzzer["ownerName"] = o.name
+	}
+	if cur != nil {
 		buzzer["current"] = cur.id
 		buzzer["currentStatus"] = nullable(cur.status)
 		buzzer["currentSteal"] = r.isSteal(cur.id)
@@ -159,14 +183,22 @@ func (r *Room) view(role, pid string) M {
 		}
 	}
 	hide := r.hideScores && role != RoleHost
-	players := make([]M, 0, len(r.order))
-	for _, id := range r.order {
-		p := r.players[id]
-		var score any = p.score
-		if !showScore(id) {
-			score = nil
+
+	// Phones get an empty list while they don't show it; "count" and their own
+	// rank (below) cover the rest.
+	players := []M{}
+	if role != RolePlayer || r.phonesListPlayers() {
+		for _, id := range r.order {
+			p := r.players[id]
+			e := M{"id": p.id, "name": p.name, "score": nil, "avatar": p.avatar.view()}
+			if showScore(id) {
+				e["score"] = p.score
+			}
+			if role == RoleHost {
+				e["online"] = p.conns > 0
+			}
+			players = append(players, e)
 		}
-		players = append(players, M{"id": p.id, "name": p.name, "score": score, "online": p.conns > 0, "avatar": p.avatar.view()})
 	}
 
 	state := M{
@@ -176,6 +208,7 @@ func (r *Room) view(role, pid string) M {
 		"points":     r.points,
 		"penalty":    r.penalty,
 		"players":    players,
+		"count":      len(r.players),
 		"buzzer":     buzzer,
 		"mc":         mc,
 		"lockin":     r.lockInView(role, pid),
@@ -195,14 +228,25 @@ func (r *Room) view(role, pid string) M {
 		} else {
 			state["log"] = r.logView("", displayLogEntries)
 		}
-	}
-	if role == RolePlayer {
+	case RolePlayer:
 		me := r.players[pid]
-		var score any = me.score
-		if !showScore(pid) {
-			score = nil
+		v := M{"id": pid, "name": me.name, "score": nil, "rank": nil, "avatar": me.avatar.view()}
+		if showScore(pid) {
+			v["score"], v["rank"] = me.score, r.rank(me)
 		}
-		state["me"] = M{"id": pid, "name": me.name, "score": score, "avatar": me.avatar.view()}
+		state["version"] = r.version // see Room.Version
+		state["me"] = v
 	}
 	return state
+}
+
+// rank is p's place in the standings; equal scores share one.
+func (r *Room) rank(p *player) int {
+	n := 1
+	for _, o := range r.players {
+		if o.score > p.score {
+			n++
+		}
+	}
+	return n
 }

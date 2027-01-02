@@ -53,11 +53,12 @@ type roomState struct {
 	AnswerSeconds int    `json:"answerSeconds"`
 	AutoWrong     bool   `json:"autoWrong"`
 
-	Banned     []banState `json:"banned"`
-	BanSeq     int        `json:"banSeq"`
-	Locked     bool       `json:"locked"`
-	HideScores bool       `json:"hideScores"`
-	FinalShown int        `json:"finalShown"`
+	Banned        []banState `json:"banned"`
+	BanSeq        int        `json:"banSeq"`
+	Locked        bool       `json:"locked"`
+	HideScores    bool       `json:"hideScores"`
+	FinalRevealed []string   `json:"finalRevealed"` // player ids
+	FinalDone     bool       `json:"finalDone"`
 
 	PointLog []logState `json:"pointLog"`
 	LogSeq   int        `json:"logSeq"`
@@ -111,7 +112,7 @@ func (r *Room) snapshot() roomState {
 		BuzzRound: r.buzzRound, BuzzOpen: r.buzzOpen,
 		Owner: r.owner, OwnerPoints: r.ownerPoints, StealPoints: r.stealPoints, HardPenalty: r.hardPenalty,
 		AnswerSeconds: r.answerSeconds, AutoWrong: r.autoWrong,
-		BanSeq: r.banSeq, Locked: r.locked, HideScores: r.hideScores, FinalShown: r.finalShown,
+		BanSeq: r.banSeq, Locked: r.locked, HideScores: r.hideScores, FinalDone: r.finalDone,
 		LogSeq:  r.logSeq,
 		MCRound: r.mcRound, MCChoices: r.mcChoices, MCOneShot: r.mcOneShot,
 		LockInRound: r.liRound, LockInSeconds: r.liSeconds,
@@ -123,6 +124,9 @@ func (r *Room) snapshot() roomState {
 		s.Players = append(s.Players, playerState{
 			ID: p.id, Name: p.name, Token: p.token, Device: p.device, Score: p.score, Avatar: p.avatar.view(),
 		})
+		if r.finalShown[id] {
+			s.FinalRevealed = append(s.FinalRevealed, id)
+		}
 	}
 	for _, b := range r.banned {
 		s.Banned = append(s.Banned, banState{ID: b.id, Name: b.name, Device: b.device})
@@ -143,7 +147,9 @@ func (r *Room) snapshot() roomState {
 	return s
 }
 
-// restoreRoom rebuilds a room from its saved state, with no question in progress.
+// restoreRoom rebuilds a room from its saved state, with no question in
+// progress. The file may have been edited by hand: a room that makes no sense is
+// refused, and settings are kept within the limits the host's controls have.
 func restoreRoom(s roomState) (*Room, error) {
 	if s.Code == "" || s.HostToken == "" {
 		return nil, errors.New("missing room code or host token")
@@ -151,8 +157,16 @@ func restoreRoom(s roomState) (*Room, error) {
 	r := newRoom(s.Code)
 	r.hostToken = s.HostToken
 	r.touched = s.Touched
-	if s.Kind == KindScoreboard {
-		r.makeScoreboard()
+	switch s.Kind {
+	case KindGame:
+		if !gameModes[s.Mode] {
+			return nil, fmt.Errorf("unknown mode %q", s.Mode)
+		}
+		r.mode = s.Mode
+	case KindScoreboard:
+		r.makeScoreboard() // these have a single mode
+	default:
+		return nil, fmt.Errorf("unknown kind of room %q", s.Kind)
 	}
 	for _, ps := range s.Players {
 		if ps.ID == "" || r.players[ps.ID] != nil {
@@ -170,21 +184,30 @@ func restoreRoom(s roomState) (*Room, error) {
 		}
 	}
 
-	r.mode = s.Mode
-	r.points, r.penalty = s.Points, s.Penalty
-	r.ownerPoints, r.stealPoints, r.hardPenalty = s.OwnerPoints, s.StealPoints, s.HardPenalty
+	// Scores are left as they are: a single change is limited to maxScore, but a
+	// total can really be higher.
+	points := func(n int) int { return min(max(n, 0), maxScore) }
+	r.points, r.penalty = points(s.Points), points(s.Penalty)
+	r.ownerPoints, r.stealPoints, r.hardPenalty = points(s.OwnerPoints), points(s.StealPoints), points(s.HardPenalty)
 	if r.players[s.Owner] != nil {
 		r.owner = s.Owner
 	}
 	r.answerSeconds = min(max(s.AnswerSeconds, 0), maxAnswerSeconds)
 	r.autoWrong = s.AutoWrong
-	r.locked, r.hideScores, r.finalShown = s.Locked, s.HideScores, s.FinalShown
+	r.locked, r.hideScores, r.finalDone = s.Locked, s.HideScores, s.FinalDone
+	for _, id := range s.FinalRevealed {
+		if r.players[id] != nil {
+			r.finalShown[id] = true
+		}
+	}
 	r.banSeq = s.BanSeq
 	for _, b := range s.Banned {
+		r.banSeq = max(r.banSeq, b.ID) // ids must never be handed out twice
 		r.banned = append(r.banned, &ban{id: b.ID, name: b.Name, device: b.Device})
 	}
 	r.logSeq = s.LogSeq
 	for _, e := range s.PointLog {
+		r.logSeq = max(r.logSeq, e.ID)
 		r.pointLog = append(r.pointLog, &logEntry{
 			id: e.ID, at: e.At, playerID: e.PlayerID, name: e.Name, delta: e.Delta,
 			total: e.Total, reason: e.Reason, undone: e.Undone, undoOf: e.UndoOf, round: e.Round,
@@ -271,12 +294,27 @@ func (s *Store) Save(path string) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	syncDir(filepath.Dir(path))
+	return nil
+}
+
+// syncDir makes a rename in dir survive a power cut: syncing a file doesn't
+// cover its name. It's best effort, because not every system can sync a folder
+// (Windows can't), and the save itself has already worked.
+func syncDir(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		d.Close()
+	}
 }
 
 // Load restores the rooms saved in path and returns how many. A missing file
 // is not an error (nothing saved yet). Rooms idle longer than the store's
-// time-to-live are skipped, as the janitor would have removed them.
+// time-to-live are skipped, as the janitor would have removed them. If anything
+// is wrong with the file, no room is added.
 func (s *Store) Load(path string) (int, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -293,16 +331,23 @@ func (s *Store) Load(path string) (int, error) {
 		return 0, fmt.Errorf("%s: unknown version %d", path, f.Version)
 	}
 	cutoff := time.Now().Add(-s.ttl)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	n := 0
+	var rooms []*Room
 	for _, rs := range f.Rooms {
-		if rs.Touched.Before(cutoff) || s.rooms[rs.Code] != nil {
+		if rs.Touched.Before(cutoff) {
 			continue
 		}
 		r, err := restoreRoom(rs)
 		if err != nil {
-			return n, fmt.Errorf("%s: room %s: %w", path, rs.Code, err)
+			return 0, fmt.Errorf("%s: room %s: %w", path, rs.Code, err)
+		}
+		rooms = append(rooms, r)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, r := range rooms {
+		if s.rooms[r.code] != nil {
+			continue
 		}
 		r.onChange = s.markDirty
 		s.rooms[r.code] = r

@@ -170,11 +170,18 @@ func splitNames(v any) []string {
 }
 
 // scoreboardView is the state of a scoreboard room. Host and presenter see the
-// same thing, except that only the host gets the full point log.
+// same thing, except that only the host gets the full point log, and hidden
+// scores are left out of what the presenter is sent: anyone with the room code
+// can open that page.
 func (r *Room) scoreboardView(role string) M {
+	hide := r.screen == "hidden" && role != RoleHost
 	teams := make([]M, 0, len(r.order))
 	for _, id := range r.order {
 		p := r.players[id]
+		if hide {
+			teams = append(teams, M{"id": p.id, "name": p.name, "score": nil})
+			continue
+		}
 		byRound := make([]int, len(r.rounds))
 		for i := range byRound {
 			byRound[i] = r.tally[id][i+1]

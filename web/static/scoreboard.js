@@ -100,7 +100,7 @@ function start() {
       quiet(act("undoPoints", { entryId: entry.id }));
     }
   };
-  $("#logCsv").onclick = () => downloadCsv();
+  $("#logCsv").onclick = exportCsv;
   $("#endBtn").onclick = () => {
     if (confirm("End this scoreboard? Scores will be lost.")) quiet(act("endRoom"));
   };
@@ -192,17 +192,11 @@ function renderLog(s) {
     </li>`).join("");
 }
 
-function downloadCsv() {
-  const cell = (v) => `"${String(v).replace(/"/g, '""')}"`;
+function exportCsv() {
   // The final table (team per row, round per column), then the full log.
   const rows = [["team", ...state.rounds, "other", "total"]]
     .concat(standings(state.players).map((p) => [p.name, ...p.rounds, p.other, p.score]))
     .concat([[], ["time", "team", "change", "total", "reason", "undone"]])
     .concat([...state.log].reverse().map((e) => [new Date(e.at).toISOString(), e.name, e.delta, e.total, e.reason, e.undone ? "yes" : ""]));
-  const blob = new Blob([rows.map((r) => r.map(cell).join(",")).join("\n")], { type: "text/csv" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `scoreboard-${code}.csv`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  downloadCsv(`scoreboard-${code}.csv`, rows);
 }

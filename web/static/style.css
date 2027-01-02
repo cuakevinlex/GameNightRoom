@@ -213,6 +213,15 @@ label { font-size: .88rem; color: var(--muted); display: block; margin-bottom: 6
 .plist li { flex-wrap: wrap; }
 .plist li .name { min-width: 5em; }
 .plist .pbtns { display: flex; gap: 6px; margin-left: auto; }
+/* On the host's page the name shares a fixed space with its tags. So when somebody
+   buzzes or answers, no row changes height and no button moves under the pointer. */
+.plist .pname { flex: 1 1 7.5em; min-width: 0; display: flex; align-items: center; gap: 6px; }
+.plist .pname .name { min-width: 0; }
+.plist.two-line .pbtns { width: 100%; justify-content: flex-end; }
+@media (min-width: 1400px) { /* wide enough for one line: leave most of it to the name */
+  .plist .pbtns { gap: 4px; }
+  .plist .pbtns .btn:not(.quick) { min-width: 32px; }
+}
 .qr { background: #fff; border-radius: 2px; padding: 5px; width: 116px; }
 .qr svg { display: block; width: 100%; height: auto; }
 .kbd { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .72rem; font-weight: 600; opacity: .65; border: 1px solid currentColor; border-radius: 2px; padding: 0 4px; margin-left: 4px; }
@@ -269,7 +278,17 @@ label { font-size: .88rem; color: var(--muted); display: block; margin-bottom: 6
 .display .joinbox .muted { font-size: clamp(.95rem, 1.2vw, 1.2rem); }
 .display .joinbox .codebig { font-family: var(--display); font-stretch: 72%; font-size: clamp(2.6rem, 5vw, 4.4rem); font-weight: 900; color: var(--gold); letter-spacing: .12em; line-height: 1; }
 .display .qr { width: clamp(90px, 8.5vw, 136px); }
-.dstage { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; min-width: 0; padding: 32px; overflow: hidden; }
+.dstage { display: flex; flex-direction: column; text-align: center; min-width: 0; padding: 32px; overflow: hidden; }
+/* margin: auto centres it like justify-content would, but never pushes the top out of view */
+.dstage-body { flex: none; width: 100%; margin: auto; display: flex; flex-direction: column; align-items: center; }
+/* too much for the screen: full width and columns; display.js then shrinks it until it fits */
+.packed .break-board, .packed .final-rest, .board ol.packed { display: block; width: 100%; column-gap: 28px; }
+.packed .break-board li, .packed .final-rest li, .board ol.packed li { break-inside: avoid; padding-top: 5px; padding-bottom: 5px; }
+.board ol.packed { column-gap: 16px; }
+.board ol.packed li { gap: 8px; }
+.board ol.packed .avatar { width: 28px; height: 28px; }
+.dstage .packed .lobby-names { max-width: none; margin-top: 20px; gap: 10px; }
+.dstage .packed .lobby-names li { padding: 8px 14px 6px; }
 .dstage .hint { font-family: var(--display); font-stretch: 80%; font-size: clamp(2rem, 4.2vw, 3.6rem); font-weight: 800; color: var(--muted); }
 .dstage .hint.live { color: var(--good); }
 .dstage .winner { font-family: var(--display); font-stretch: 68%; font-size: clamp(4rem, 12vw, 11rem); font-weight: 900; line-height: .95; color: var(--gold); text-transform: uppercase; word-break: break-word; }
@@ -308,7 +327,6 @@ label { font-size: .88rem; color: var(--muted); display: block; margin-bottom: 6
   .board { border-left: 0; border-top: 1px solid var(--line); }
   .dchoices { grid-template-columns: 1fr; }
 }
-.overlay-btn { position: fixed; left: 16px; bottom: 16px; z-index: 10; }
 .center-page { max-width: 420px; margin: 0 auto; padding: 64px 16px; }
 .center-page .logo { font-size: 2.6rem; margin-bottom: 28px; }
 
@@ -408,7 +426,7 @@ label { font-size: .88rem; color: var(--muted); display: block; margin-bottom: 6
 .display.full-stage { grid-template-columns: 1fr; }
 .display.full-stage .board { display: none; }
 .dstage .break-title { margin-bottom: 28px; }
-.break-board { list-style: none; padding: 0; margin: 0; width: min(100%, 1100px); overflow: auto; border-top: 1px solid var(--line); }
+.break-board { list-style: none; padding: 0; margin: 0; width: min(100%, 1100px); border-top: 1px solid var(--line); }
 .break-board li { position: relative; overflow: hidden; display: flex; align-items: center; gap: 20px; padding: 14px 18px; border-bottom: 1px solid var(--line); font-size: clamp(1.4rem, 2.8vw, 2.6rem); font-weight: 800; }
 .break-board li .bg { position: absolute; inset: auto auto 0 0; height: 4px; background: var(--line2); transition: width .4s; }
 .break-board li.first .bg { background: var(--gold); }
@@ -450,6 +468,7 @@ textarea:focus { border-color: var(--gold); }
 .linkish { appearance: none; background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: inherit; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .linkish:hover { color: var(--gold); text-decoration: underline; text-underline-offset: 3px; }
 .sb-table-wrap.big { width: min(100%, 1400px); }
+@media (min-width: 761px) { .sb-table-wrap.big { overflow: visible; } } /* made to fit by display.js instead */
 .sb-grid.big th, .sb-grid.big td { padding: 12px 14px; font-size: clamp(1.1rem, 2vw, 2rem); font-weight: 700; }
 .sb-grid.big th { font-size: clamp(.9rem, 1.3vw, 1.3rem); white-space: normal; vertical-align: bottom; }
 .sb-grid.big .tn { font-weight: 800; max-width: 40vw; }

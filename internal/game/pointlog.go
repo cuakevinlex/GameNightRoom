@@ -23,6 +23,10 @@ type logEntry struct {
 	undone   bool // the host reversed this change (the reversal is its own entry)
 	undoOf   int  // for a reversal: the id of the entry it reversed
 	round    int  // scoreboard rooms: the round it counts towards (1-based; 0 = none)
+
+	// Multiple-choice points that a "Scores reset" wiped (see wipeScored).
+	wipedBy  *logEntry   // the reset that wiped this change
+	takeBack []*logEntry // on a reset: wiped changes to take back if the reset is undone
 }
 
 // addPoints changes a score and records it in the point log. Every score
@@ -65,16 +69,59 @@ func (r *Room) undoPoints(entryID int) error {
 		if e.undone || e.undoOf != 0 {
 			return errBad("That change can't be undone")
 		}
-		p := r.players[e.playerID]
-		if p == nil {
+		if r.players[e.playerID] == nil {
 			return &Error{"That player has left", KindNotFound}
 		}
-		e.undone = true
-		rev := r.addPointsIn(p, -e.delta, "Undo: "+e.reason, e.round)
-		rev.undoOf = e.id
+		r.reverse(e)
+		for _, w := range e.takeBack {
+			r.reverse(w)
+		}
 		return nil
 	}
 	return &Error{"Log entry not found", KindNotFound}
+}
+
+// reverse takes a logged change back. It does nothing if that was already done
+// or the player has left.
+func (r *Room) reverse(e *logEntry) {
+	p := r.players[e.playerID]
+	if p == nil || e.undone {
+		return
+	}
+	e.undone = true
+	rev := r.addPointsIn(p, -e.delta, "Undo: "+e.reason, e.round)
+	rev.undoOf = e.id
+}
+
+// wipeScored notes that a score reset (one entry per player, nil if they had 0)
+// wiped the points of the last reveal. Correcting the letter then mustn't take
+// them back again, unless the host undoes the reset.
+func (r *Room) wipeScored(resets map[string]*logEntry) {
+	kept := r.mcScored[:0]
+	for _, e := range r.mcScored {
+		if !e.wiped() {
+			e.wipedBy = resets[e.playerID]
+		}
+		if e.wiped() {
+			kept = append(kept, e)
+		}
+	}
+	r.mcScored = kept
+}
+
+// wiped reports whether a reset that still stands has wiped this change.
+func (e *logEntry) wiped() bool { return e.wipedBy != nil && !e.wipedBy.undone }
+
+// takeBackScored takes back the points of the last reveal. Those wiped by a
+// reset are gone already; undoing that reset takes them back instead.
+func (r *Room) takeBackScored() {
+	for _, e := range r.mcScored {
+		if e.wiped() {
+			e.wipedBy.takeBack = append(e.wipedBy.takeBack, e)
+		} else {
+			r.reverse(e)
+		}
+	}
 }
 
 // modeName labels buzzer-mode log entries.

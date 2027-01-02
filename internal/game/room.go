@@ -16,7 +16,16 @@ const (
 	minChoices     = 2
 	maxChoices     = 7 // A-G
 	defaultChoices = 4
+
+	// Between these, updates caused by contestants are merged (see updateGap).
+	minUpdateGap = 100 * time.Millisecond
+	maxUpdateGap = time.Second
 )
+
+// gameModes are the modes of a game room (see Room.mode).
+var gameModes = map[string]bool{
+	"lobby": true, "buzzer": true, "hard": true, "mc": true, "lockin": true, "break": true, "final": true,
+}
 
 // allChoices are the possible multiple-choice letters; a question uses the first mcChoices of them.
 var allChoices = []string{"A", "B", "C", "D", "E", "F", "G"}
@@ -33,7 +42,8 @@ type player struct {
 	device          string // random id the contestant's browser keeps (see JoinFrom)
 	score           int
 	avatar          avatar
-	conns           int // open live connections; > 0 means "online"
+	conns           int       // open live connections; > 0 means "online"
+	seen            time.Time // when their phone last gave a sign of life (see Watcher.SilentFor)
 }
 
 type buzz struct {
@@ -47,13 +57,17 @@ type buzz struct {
 // Room is one game. All exported methods are safe for concurrent use.
 type Room struct {
 	mu        sync.Mutex
-	changedCh chan struct{} // closed and replaced on every change, waking all watchers
+	changedCh chan struct{} // closed and replaced to wake all watchers
+	wokeAt    time.Time     // when that last happened
+	wakeTimer *time.Timer   // a wake-up being held back during a burst (see wakeSoon)
+	watchers  int           // open live connections of every role
 	onChange  func()        // set by the Store: asks for the rooms to be saved (must not block)
 
 	code      string
 	kind      string // KindGame or KindScoreboard (see scoreboard.go)
 	hostToken string
-	version   int
+	version   int // bumps on every change
+	connSeq   int // bumps when a phone connects or drops; only the host's page shows that
 	closed    bool
 	touched   time.Time
 
@@ -86,9 +100,10 @@ type Room struct {
 
 	banned     []*ban // contestants the host removed; they can't join again
 	banSeq     int
-	locked     bool // no new contestants can join (anyone already in can still reconnect)
-	hideScores bool // presenter and phones don't see anyone's score (the host still does)
-	finalShown int  // "final" mode: how many podium places have been announced
+	locked     bool            // no new contestants can join (anyone already in can still reconnect)
+	hideScores bool            // presenter and phones don't see anyone's score (the host still does)
+	finalShown map[string]bool // "final" mode: the players whose place has been announced
+	finalDone  bool            // "final" mode: the last place has been announced, so everyone is out
 
 	pointLog []*logEntry // every score change, oldest first (see pointlog.go)
 	logSeq   int
@@ -102,6 +117,7 @@ type Room struct {
 	mcOneShot bool              // "one answer only": a player's first pick is final
 	mcAnswers map[string]string // player id -> choice
 	mcCorrect string
+	mcScored  []*logEntry // the points the reveal gave and took, in case it was the wrong letter
 
 	// "Lock in" mode (see lockin.go).
 	liRound   int
@@ -141,6 +157,7 @@ func newRoom(code string) *Room {
 		mcAnswers:     map[string]string{},
 		liSeconds:     defaultLockInSeconds,
 		liDone:        map[string]bool{},
+		finalShown:    map[string]bool{},
 	}
 	r.resetBuzzer(true)
 	return r
@@ -186,7 +203,7 @@ func (r *Room) JoinFrom(rawName, rawDevice any) (M, error) {
 		return nil, err
 	}
 	p.device = device
-	r.changed()
+	r.changedByPlayer()
 	return M{"playerId": p.id, "playerToken": token, "name": p.name}, nil
 }
 
@@ -236,17 +253,89 @@ func (r *Room) close() {
 	}
 }
 
+// Version is a number that grows with every change. A player's state carries it
+// too, so a phone can tell whether an update already includes what it just did.
+func (r *Room) Version() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.version
+}
+
 // --- helpers below expect r.mu to be held ---------------------------------
 
+// changed records a change and sends it to every screen at once. It's for what
+// the host does and for clocks running out.
 func (r *Room) changed() {
 	r.version++
 	r.touched = time.Now()
-	close(r.changedCh)
-	r.changedCh = make(chan struct{})
+	r.wake()
+	r.save()
+}
+
+// changedByPlayer is changed for what contestants do. Lots of them can act at
+// the same moment, and every change goes to every screen, so a burst is sent as
+// a few updates instead of one per tap (see wakeSoon).
+func (r *Room) changedByPlayer() {
+	r.version++
+	r.touched = time.Now()
+	r.wakeSoon()
+	r.save()
+}
+
+// connChanged is for a phone connecting or dropping. There's nothing to save.
+func (r *Room) connChanged() {
+	r.connSeq++
+	r.touched = time.Now()
+	r.wakeSoon()
+}
+
+func (r *Room) save() {
 	if r.onChange != nil {
 		r.onChange()
 	}
 }
+
+// wake makes every watcher fetch the latest state.
+func (r *Room) wake() {
+	if r.wakeTimer != nil {
+		r.wakeTimer.Stop()
+		r.wakeTimer = nil
+	}
+	r.wokeAt = time.Now()
+	close(r.changedCh)
+	r.changedCh = make(chan struct{})
+}
+
+// wakeSoon is wake, held back if the last one was only just now. So the first
+// change after a quiet moment (a buzz, say) still goes out at once.
+func (r *Room) wakeSoon() {
+	if r.wakeTimer != nil {
+		return // already on its way, and it will include this change
+	}
+	wait := r.updateGap() - time.Since(r.wokeAt)
+	if wait <= 0 {
+		r.wake()
+		return
+	}
+	r.wakeTimer = time.AfterFunc(wait, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.wake()
+	})
+}
+
+// updateGap is the least time between two updates caused by contestants. It
+// grows with the room while phones show the whole player list.
+func (r *Room) updateGap() time.Duration {
+	if !r.phonesListPlayers() {
+		return minUpdateGap
+	}
+	return min(max(time.Duration(len(r.players))*10*time.Millisecond, minUpdateGap), maxUpdateGap)
+}
+
+// phonesListPlayers reports whether phones show every player right now: in the
+// waiting room and on a break.
+func (r *Room) phonesListPlayers() bool { return r.mode == "lobby" || r.mode == "break" }
 
 func (r *Room) resetBuzzer(open bool) {
 	r.buzzRound++
@@ -334,6 +423,7 @@ func (r *Room) removePlayer(pid string) {
 	}
 	delete(r.mcAnswers, pid)
 	delete(r.liDone, pid)
+	delete(r.finalShown, pid)
 	for i, id := range r.order {
 		if id == pid {
 			r.order = append(r.order[:i], r.order[i+1:]...)

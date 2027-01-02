@@ -35,6 +35,40 @@ async function api(path, body) {
   return data;
 }
 
+// Updates are drawn as soon as the page is free, and only the latest one. After
+// drawing, the page rests for as long as that took. So in a busy round a slow TV
+// skips some updates instead of falling further and further behind.
+// While something is being pressed they wait: redrawing would replace the button
+// under the finger, and the browser then drops the click.
+const MAX_HOLD_MS = 1000;
+let holding = null; // the timer that ends the wait
+let latestUpdate = null; // not drawn yet
+let freeAt = 0; // when the rest is over
+
+function hold(ms) {
+  clearTimeout(holding);
+  holding = setTimeout(drawLatest, ms);
+}
+function drawLatest() {
+  clearTimeout(holding);
+  holding = null;
+  if (!latestUpdate) return;
+  const update = latestUpdate, start = performance.now();
+  latestUpdate = null;
+  update();
+  const end = performance.now();
+  freeAt = end + (end - start);
+}
+function drawWhenFree(update) {
+  latestUpdate = update;
+  if (document.hidden) drawLatest(); // browsers slow down the timers of a background tab, but its sounds should be on time
+  else if (!holding) hold(Math.max(0, freeAt - performance.now()));
+}
+addEventListener("pointerdown", (e) => { if (!e.target.closest(".buzz")) hold(MAX_HOLD_MS); }, true); // .buzz doesn't wait for the click
+addEventListener("pointerup", () => { if (holding) hold(60); }, true); // on a phone the click comes a moment later
+addEventListener("pointercancel", () => { if (holding) hold(0); }, true); // it was a scroll
+addEventListener("click", () => { if (holding) hold(0); }, true);
+
 // Subscribe to live room state. Every message is the full state, so after any
 // reconnect the page is immediately up to date.
 //
@@ -45,8 +79,10 @@ async function api(path, body) {
 //   - reconnect if nothing (not even the server's 15s ping) arrives for 40s,
 //   - retry with backoff when EventSource gives up (readyState CLOSED),
 //   - reconnect whenever the tab/phone comes back to the foreground.
+// Phones answer the pings, so the server notices when one has dropped off.
 function connect(params, onState, onConn) {
-  const url = API_BASE + "/api/events?" + new URLSearchParams(params);
+  const pong = params.role === "player";
+  const url = API_BASE + "/api/events?" + new URLSearchParams(pong ? { ...params, pong: 1 } : params);
   let es = null, timer = null, stopped = false, backoff = 1000;
 
   const status = (ok) => onConn && onConn(ok);
@@ -57,12 +93,16 @@ function connect(params, onState, onConn) {
     es = new EventSource(url);
     alive();
     es.onopen = () => { backoff = 1000; status(true); alive(); };
-    es.addEventListener("ping", alive);
+    es.addEventListener("ping", () => {
+      alive();
+      if (pong) api("/api/player", { code: params.code, token: params.token, action: "pong" }).catch(() => {});
+    });
     es.onmessage = (e) => {
       alive();
       const s = JSON.parse(e.data);
+      s.at = performance.now(); // the time left on any clock in it counts from here
       if (s.ended || s.error) stop();
-      onState(s);
+      drawWhenFree(() => onState(s));
     };
     es.onerror = () => {
       status(false);
@@ -92,7 +132,6 @@ function connect(params, onState, onConn) {
   return { close: stop };
 }
 
-// Players sorted by score, with ranks (ties share a rank).
 // 1st, 2nd, 3rd, 4th, ... 11th, 12th, 13th, 21st ...
 function ordinal(n) {
   const t = n % 100;
@@ -114,6 +153,7 @@ function deviceId() {
 // Scores the host has hidden come through as null: show "?" instead.
 const scoreText = (n) => (n == null ? "?" : String(n));
 
+// Players sorted by score, with ranks (ties share a rank).
 function standings(players) {
   const sorted = [...players].sort((a, b) => b.score - a.score);
   let rank = 0, prev = null;
@@ -127,6 +167,22 @@ function standings(players) {
 // +5 / −5 style point changes, and a HH:MM:SS clock for log entries.
 const signed = (n) => (n > 0 ? `+${n}` : `−${Math.abs(n)}`);
 const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+// Saves rows as a spreadsheet file. Contestants pick their own names, so text
+// that a spreadsheet would run as a formula ("=…") gets a ' in front.
+function downloadCsv(filename, rows) {
+  const cell = (v) => {
+    const text = typeof v === "string" && /^[=+\-@\t\r]/.test(v) ? "'" + v : String(v);
+    return `"${text.replace(/"/g, '""')}"`;
+  };
+  // The BOM tells Excel it's UTF-8. Without it, accents and Chinese come out garbled.
+  const blob = new Blob(["\uFEFF" + rows.map((r) => r.map(cell).join(",")).join("\n")], { type: "text/csv" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
 
 function toast(msg) {
   let t = $("#toast");
@@ -156,7 +212,7 @@ function joinUrl(base, code) {
   return `${base}/play?code=${encodeURIComponent(code)}`;
 }
 
-// QR code via a CDN library; silently skipped when offline.
+// QR code, drawn by vendor/qrcode.min.js.
 function renderQR(el, text) {
   if (!el) return;
   if (typeof qrcode !== "function") { el.hidden = true; return; }
@@ -241,9 +297,9 @@ function timerHTML() {
 // syncTimerFor runs the countdown for whichever mode is active: the current
 // buzzer answerer, the open multiple-choice question, or the lock-in round.
 function syncTimerFor(s) {
-  if (isBuzzMode(s.mode)) syncTimer(s.buzzer.timer, `b:${s.buzzer.round}:${s.buzzer.current}`);
-  else if (s.mode === "lockin") syncTimer(s.lockin.timer, `li:${s.lockin.round}`);
-  else syncTimer(s.mc.timer, `mc:${s.mc.round}:${s.mc.timer.seq}`);
+  if (isBuzzMode(s.mode)) syncTimer(s.buzzer.timer, `b:${s.buzzer.round}:${s.buzzer.current}`, s.at);
+  else if (s.mode === "lockin") syncTimer(s.lockin.timer, `li:${s.lockin.round}`, s.at);
+  else syncTimer(s.mc.timer, `mc:${s.mc.round}:${s.mc.timer.seq}`, s.at);
 }
 
 // 75 -> "1:15"; under a minute just the seconds.
@@ -252,12 +308,12 @@ function clockText(totalSeconds) {
   return `${Math.floor(totalSeconds / 60)}:${String(totalSeconds % 60).padStart(2, "0")}`;
 }
 
-// t is a timer view ({seconds, remainingMs}); key identifies the turn.
-function syncTimer(t, key) {
+// t is a timer view ({seconds, remainingMs}) that arrived at the time at; key identifies the turn.
+function syncTimer(t, key, at) {
   if (!t || t.remainingMs == null) {
     answerTimer.key = null;
   } else {
-    const deadline = performance.now() + t.remainingMs;
+    const deadline = at + t.remainingMs;
     // Keep the running clock for the same turn unless it drifted noticeably.
     if (key !== answerTimer.key || Math.abs(deadline - answerTimer.deadline) > 750) {
       if (key !== answerTimer.key) {

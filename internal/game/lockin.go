@@ -79,8 +79,9 @@ func (r *Room) expireLockIn(round int) {
 	r.changed()
 }
 
-// lockInView is the lock-in round as every role sees it. Who has locked in is
+// lockInView is the lock-in round as each role sees it. Who has locked in is
 // no secret: the presenter shows it so the room knows who it's waiting for.
+// Phones only show how many have, so they don't get the list.
 func (r *Room) lockInView(role, pid string) M {
 	done := make([]string, 0, len(r.liDone))
 	for _, id := range r.order {
@@ -97,7 +98,6 @@ func (r *Room) lockInView(role, pid string) M {
 		"started":    r.liStarted,
 		"open":       r.liOpen,
 		"ended":      nullable(r.liEnded),
-		"done":       done,
 		"lockedIn":   len(done),
 		"total":      len(r.players),
 		"seconds":    r.liSeconds,
@@ -107,6 +107,8 @@ func (r *Room) lockInView(role, pid string) M {
 	}
 	if role == RolePlayer {
 		v["mine"] = r.liDone[pid]
+	} else {
+		v["done"] = done
 	}
 	return v
 }

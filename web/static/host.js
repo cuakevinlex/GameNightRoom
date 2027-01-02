@@ -84,7 +84,10 @@ function start() {
   $("#mcOneShot").onchange = () => act("mcSetOneShot", { oneShot: $("#mcOneShot").checked });
   $("#revealRow").onclick = (e) => {
     const b = e.target.closest("[data-reveal]");
-    if (b) act("mcReveal", { correct: b.dataset.reveal });
+    if (!b) return;
+    const letter = b.dataset.reveal, was = state.mc.correct;
+    if (was && !confirm(`Change the answer from ${was} to ${letter}?\nThe points for this question are taken back and given again.`)) return;
+    act("mcReveal", { correct: letter });
   };
 
   // lock in
@@ -120,7 +123,7 @@ function start() {
     const b = e.target.closest("[data-unban]");
     if (b) act("unban", { banId: +b.dataset.unban });
   };
-  $("#logCsv").onclick = () => downloadLogCsv(state.log);
+  $("#logCsv").onclick = exportCsv;
 
   $("#playerList").onclick = (e) => {
     const el = e.target.closest("[data-act]");
@@ -153,12 +156,15 @@ function start() {
 
   document.addEventListener("keydown", (e) => {
     if (!state || e.target.matches("input, textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
-    const k = e.key.toLowerCase();
-    if (isBuzzMode(state.mode)) {
-      if (k === "r") act("buzzReset");
-      else if (k === "c") judge("buzzCorrect");
-      else if (k === "w") judge("buzzWrong");
-    }
+    if (!isBuzzMode(state.mode)) return;
+    const shortcut = {
+      r: () => act("buzzReset"),
+      c: () => judge("buzzCorrect"),
+      w: () => judge("buzzWrong"),
+    }[e.key.toLowerCase()];
+    if (!shortcut) return;
+    e.preventDefault(); // in the owner dropdown, a letter would also pick the next name starting with it
+    shortcut();
   });
 }
 
@@ -239,11 +245,13 @@ function renderFinal(s) {
   $("#finalPanel").hidden = s.mode !== "final";
   if (s.mode !== "final") return;
   const f = s.final;
-  const done = f.next == null;
+  const done = f.done;
+  const podiumOut = !done && f.next == null; // a correction moved the last hidden player off the podium
   $("#finalHint").textContent = !f.places.length ? "Nobody is playing."
     : done ? "All places are announced. Congratulations to the winners!"
+    : podiumOut ? "The podium is announced. Reveal everyone below it when you're ready."
     : `Announce the podium one place at a time (${f.shown} of ${f.steps} done). Everyone below 3rd appears after the winner.`;
-  $("#finalNext").textContent = done ? "All announced" : f.next === 1 ? "Reveal the winner" : `Reveal ${ordinal(f.next)} place`;
+  $("#finalNext").textContent = done ? "All announced" : podiumOut ? "Reveal the rest" : f.next === 1 ? "Reveal the winner" : `Reveal ${ordinal(f.next)} place`;
   $("#finalNext").disabled = done;
   $("#finalAll").disabled = done;
   $("#finalList").innerHTML = f.places.map((p) => `
@@ -328,7 +336,9 @@ function renderMC(s) {
         ? '<span class="pill live">Answers open</span>'
         : '<span class="pill locked">Answers locked</span>';
   $("#mcAnswered").textContent = m.started ? `${m.answered} / ${m.total} answered` : "";
-  $("#revealHint").textContent = `Reveal the correct answer (+${s.points} for right picks${s.penalty ? `, −${s.penalty} for wrong picks` : ""}):`;
+  $("#revealHint").textContent = m.correct
+    ? "Wrong letter? Reveal another one, and this question is scored again:"
+    : `Reveal the correct answer (+${s.points} for right picks${s.penalty ? `, −${s.penalty} for wrong picks` : ""}):`;
   $("#mcToggle").hidden = !m.started || !!m.correct;
   $("#mcToggle").textContent = m.open ? "Lock answers" : "Reopen answers";
   $("#mcStart").textContent = m.started ? "Start next question" : "Start question";
@@ -351,7 +361,7 @@ function renderMC(s) {
       (c) => `<button class="btn" data-reveal="${c}" style="background:${choiceColor(c)};border-color:transparent;color:#fff">Reveal ${c}</button>`
     ).join("");
   }
-  $$("[data-reveal]").forEach((b) => (b.disabled = !m.started || !!m.correct));
+  $$("[data-reveal]").forEach((b) => (b.disabled = b.dataset.reveal === m.correct));
 }
 
 // Lock in: the countdown, and who we're still waiting for.
@@ -390,7 +400,8 @@ function renderPlayers(s) {
   $("#noPlayers").hidden = s.players.length > 0;
   const step = SCORE_STEP;
   const buzzPos = {};
-  s.buzzer.queue.forEach((q, i) => (buzzPos[q.id] = i + 1));
+  s.buzzer.queue.forEach((q) => (buzzPos[q.id] = q.pos));
+  $("#playerList").classList.toggle("two-line", s.mode === "hard"); // "Set owner" leaves no space for the score buttons
   $("#playerList").innerHTML = s.players
     .map((p) => {
       let tag = "";
@@ -412,7 +423,8 @@ function renderPlayers(s) {
       const kickLocked = isOwner && ownerLocked;
       return `<li data-id="${p.id}">
         <span class="dot ${p.online ? "on" : ""}" title="${p.online ? "Connected" : "Disconnected"}"></span>
-        ${avatarSVG(p.avatar, 30)}<span class="name">${esc(p.name)}</span>${isOwner ? '<span class="tag owner">OWNER</span>' : ""}${tag}
+        ${avatarSVG(p.avatar, 30)}
+        <span class="pname"><span class="name" title="${esc(p.name)}">${esc(p.name)}</span>${isOwner ? '<span class="tag owner">OWNER</span>' : ""}${tag}</span>
         ${ownerBtn}
         <span class="score" data-act="set" title="Click to set score">${p.score}</span>
         <span class="pbtns">
@@ -451,14 +463,8 @@ function renderLog(s) {
     </li>`).join("");
 }
 
-function downloadLogCsv(log) {
-  const cell = (v) => `"${String(v).replace(/"/g, '""')}"`;
+function exportCsv() {
   const rows = [["time", "player", "change", "total", "reason", "undone"]]
-    .concat([...log].reverse().map((e) => [new Date(e.at).toISOString(), e.name, e.delta, e.total, e.reason, e.undone ? "yes" : ""]));
-  const blob = new Blob([rows.map((r) => r.map(cell).join(",")).join("\n")], { type: "text/csv" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `points-${code}.csv`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    .concat([...state.log].reverse().map((e) => [new Date(e.at).toISOString(), e.name, e.delta, e.total, e.reason, e.undone ? "yes" : ""]));
+  downloadCsv(`points-${code}.csv`, rows);
 }

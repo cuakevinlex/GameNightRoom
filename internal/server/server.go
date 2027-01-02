@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"time"
 
 	"gamenightroom/internal/game"
 )
@@ -23,11 +24,16 @@ type Options struct {
 	// (e.g. http://192.168.1.20:8000). Pages opened on localhost use it for
 	// join links and QR codes, since "localhost" means the phone itself.
 	LANURL string
+	// PingEvery is how often live streams are pinged; 0 means defaultPingEvery.
+	PingEvery time.Duration
 }
 
 // New returns the complete HTTP handler.
 func New(opt Options) http.Handler {
-	s := &server{store: opt.Store}
+	s := &server{store: opt.Store, pingEvery: opt.PingEvery}
+	if s.pingEvery <= 0 {
+		s.pingEvery = defaultPingEvery
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/create", s.create)
 	mux.HandleFunc("POST /api/join", s.join)
@@ -47,7 +53,8 @@ func New(opt Options) http.Handler {
 }
 
 type server struct {
-	store *game.Store
+	store     *game.Store
+	pingEvery time.Duration
 }
 
 func (s *server) create(w http.ResponseWriter, req *http.Request) {
@@ -56,11 +63,14 @@ func (s *server) create(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	var r *game.Room
+	create := s.store.Create
 	if data["kind"] == game.KindScoreboard {
-		r = s.store.CreateScoreboard()
-	} else {
-		r = s.store.Create()
+		create = s.store.CreateScoreboard
+	}
+	r, err := create()
+	if err != nil {
+		writeErr(w, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, game.M{"code": r.Code(), "hostToken": r.HostToken()})
 }
@@ -98,18 +108,26 @@ func (s *server) host(w http.ResponseWriter, req *http.Request) {
 }
 
 func (s *server) player(w http.ResponseWriter, req *http.Request) {
-	data, room, err := s.decode(w, req)
+	data, err := readBody(w, req)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	// Buzzes are ranked by this moment: before any waiting for locks, but once
+	// the whole request is in, so sending half of it early gains nothing.
+	arrived := time.Now()
+	room, err := s.store.Get(data["code"])
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	token, _ := data["token"].(string)
 	action, _ := data["action"].(string)
-	if err := room.PlayerAction(token, action, data); err != nil {
+	if err := room.PlayerActionAt(arrived, token, action, data); err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, game.M{"ok": true})
+	writeJSON(w, http.StatusOK, game.M{"ok": true, "version": room.Version()})
 }
 
 // decode reads the JSON body and looks up the room named by its "code".
@@ -167,6 +185,8 @@ func writeErr(w http.ResponseWriter, err error) {
 			status = http.StatusForbidden
 		case game.KindNotFound:
 			status = http.StatusNotFound
+		case game.KindUnavailable:
+			status = http.StatusServiceUnavailable
 		}
 		writeJSON(w, status, game.M{"error": ge.Msg})
 		return

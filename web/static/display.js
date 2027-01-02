@@ -1,6 +1,10 @@
 const code = (qs("code") || "").toUpperCase();
 let lastBuzzKey = null;
 let lastStageKey = null;
+let lastStageShape = null;
+let lastBoard = null;
+let fittedStage = null;
+let fittedBoard = null;
 let lastReveal = null;
 let lastJudged = null;
 let lastWrong = null;
@@ -40,6 +44,12 @@ if (!code) {
   answerTimer.onTick = sounds.tick;
   answerTimer.onEnd = sounds.timeUp;
   connect({ code, role: "display" }, onState);
+
+  // The space changes with the window, the header (QR code, room locked) and the mode.
+  const sizes = new ResizeObserver(fitAll);
+  sizes.observe($("#stage"));
+  sizes.observe($(".board"));
+  document.fonts.addEventListener("loadingdone", fitAll);
 }
 
 function onState(s) {
@@ -60,17 +70,24 @@ function onState(s) {
   $("#lockedBox").hidden = sb || !s.locked;
   if (sb) {
     renderScoreboard(s);
-    return;
+  } else {
+    if (s.mode === "lobby") renderLobby(s);
+    else if (isBuzzMode(s.mode)) renderBuzzer(s);
+    else if (s.mode === "break") renderBreak(s);
+    else if (s.mode === "final") renderFinal(s);
+    else if (s.mode === "lockin") renderLockIn(s);
+    else renderMC(s);
+    renderBoard(s);
+    renderHistory(s.log || []);
+    syncTimerFor(s);
   }
-  if (s.mode === "lobby") renderLobby(s);
-  else if (isBuzzMode(s.mode)) renderBuzzer(s);
-  else if (s.mode === "break") renderBreak(s);
-  else if (s.mode === "final") renderFinal(s);
-  else if (s.mode === "lockin") renderLockIn(s);
-  else renderMC(s);
-  renderBoard(s);
-  renderHistory(s.log || []);
-  syncTimerFor(s);
+  // Fitting takes a slow TV some effort, so only when the size of something may have changed.
+  const stage = [lastStageShape, answerTimer.key !== null].join();
+  const board = [lastBoard, $("#historyBox").hidden].join();
+  if (stage !== fittedStage) fitStage();
+  if (board !== fittedBoard) fitBoard();
+  fittedStage = stage;
+  fittedBoard = board;
 }
 
 // Recent score changes, newest first (the server sends only the latest few).
@@ -86,10 +103,67 @@ function renderHistory(log) {
 }
 
 // Only replace stage HTML (and replay the pop animation) when something visible changed.
-function setStage(key, html) {
+// shape is the part of it that its size depends on. Views that change with every tap pass
+// it, so that they aren't fitted to the screen again each time.
+function setStage(key, html, shape = key) {
+  lastStageShape = shape;
   if (key === lastStageKey) return;
   lastStageKey = key;
-  $("#stage").innerHTML = html;
+  $("#stageBody").innerHTML = html;
+}
+
+// --- fitting it all on screen ---------------------------------------------------
+// Nobody can scroll a TV. When something is too tall for its space, it first gets
+// the full width, with long lists in columns ("packed" in style.css), and then
+// it's made smaller until everything is visible.
+const MIN_ZOOM = 0.3;
+const tvLayout = matchMedia("(min-width: 761px)"); // narrower screens scroll instead
+
+// lists are the ones in el (or el itself) that may be split into columns.
+function fit(el, lists, fits) {
+  el.style.zoom = "";
+  el.classList.remove("packed");
+  for (const list of lists) list.style.columnWidth = ""; // or it would still be in columns below
+  if (!tvLayout.matches || fits()) return;
+  el.classList.add("packed");
+  for (const list of lists) {
+    // A column is as wide as the longest row, so names stay whole. One very long name can't squeeze the rest.
+    list.style.columnWidth = "auto";
+    list.style.width = "max-content";
+    const longest = list.offsetWidth;
+    list.style.width = "";
+    list.style.columnWidth = Math.min(longest, 16 * parseFloat(getComputedStyle(list.firstElementChild || list).fontSize)) + "px";
+  }
+  let lo = MIN_ZOOM * 50, hi = 50; // find the largest zoom that fits, in steps of 2%
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    el.style.zoom = mid / 50;
+    if (fits()) lo = mid;
+    else hi = mid - 1;
+  }
+  el.style.zoom = lo / 50;
+}
+
+function fitAll() {
+  fitStage();
+  fitBoard();
+}
+
+function fitStage() {
+  const stage = $("#stage");
+  fit($("#stageBody"), $$(".break-board, .final-rest", stage), () =>
+    stage.scrollHeight <= stage.clientHeight + 1 && stage.scrollWidth <= stage.clientWidth + 1);
+}
+
+// The side scoreboard gets the panel, less its heading and the point history's.
+// An opened history isn't counted: that's for someone with a mouse, who can scroll.
+function fitBoard() {
+  const panel = $(".board"), box = $("#boardBox"), board = $("#board"), hist = $("#historyBox");
+  if (!panel.clientHeight || !board.children.length) return; // not on screen in this mode
+  const rect = box.getBoundingClientRect();
+  const above = rect.top - panel.getBoundingClientRect().top + panel.scrollTop;
+  const below = (hist.hidden ? 0 : $("summary", hist).getBoundingClientRect().bottom - rect.bottom) + parseFloat(getComputedStyle(panel).paddingBottom);
+  fit(board, [board], () => box.offsetHeight <= panel.clientHeight - above - below);
 }
 
 function renderBuzzer(s) {
@@ -104,9 +178,8 @@ function renderBuzzer(s) {
   lastBuzzKey = key;
 
   // Expert round: whose round it is, shown above everything.
-  const owner = s.mode === "hard" && b.owner ? s.players.find((p) => p.id === b.owner) : null;
-  const ownerLine = owner
-    ? `<div class="owner-line"><b>${esc(owner.name)}</b>'s round · +${b.ownerPoints} · steal +${b.stealPoints} · wrong −${b.hardPenalty}</div>`
+  const ownerLine = s.mode === "hard" && b.owner
+    ? `<div class="owner-line"><b>${esc(b.ownerName)}</b>'s round · +${b.ownerPoints} · steal +${b.stealPoints} · wrong −${b.hardPenalty}</div>`
     : "";
 
   const judged = cur && cur.status === "correct" ? b.round + ":" + cur.id : null;
@@ -154,8 +227,9 @@ function renderMC(s) {
     setStage("mc:none", `<div class="hint">Multiple choice — get ready…</div>`);
     return;
   }
-  if (m.correct && lastReveal !== m.round) sounds.reveal();
-  lastReveal = m.correct ? m.round : lastReveal;
+  const reveal = m.correct ? m.round + m.correct : null; // the host can reveal another letter after a slip
+  if (reveal && reveal !== lastReveal) sounds.reveal();
+  lastReveal = reveal || lastReveal;
 
   const choices = m.choices.map((c) => `
     <div class="dchoice ${m.correct === c ? "is-correct" : ""}" style="background:${choiceColor(c)}">
@@ -168,7 +242,7 @@ function renderMC(s) {
   const html = `<div class="dchoices ${m.correct ? "revealed" : ""}">${choices}</div>
     ${m.open ? timerHTML() : ""}
     <div class="count">${status}</div>`;
-  setStage("mc:" + html, html);
+  setStage("mc:" + html, html, ["mc", m.choices.length, m.open, m.correct].join());
 }
 
 // Lock in: the countdown, big, and everyone's name ticked off as they finish.
@@ -192,27 +266,32 @@ function renderLockIn(s) {
     <div class="count">${li.lockedIn} / ${li.total} locked in</div>
     <ul class="lobby-names li-names">${s.players.map((p) => `
       <li class="${done.has(p.id) ? "done" : ""}">${avatarSVG(p.avatar, 56)}${esc(p.name)}${done.has(p.id) ? '<span class="li-check">✓</span>' : ""}</li>`).join("")}</ul>`;
-  setStage("li:" + html, html);
+  setStage("li:" + html, html, ["li", headline, ...s.players.map((p) => p.name)].join());
 }
 
 function renderBoard(s) {
-  // Hidden scores: just the players, in join order, with no ranks or scores.
   $(".board > h2").textContent = s.hideScores ? "Players" : "Scoreboard";
+  $("#noPlayers").hidden = s.players.length > 0;
+  const html = boardRows(s);
+  if (html === lastBoard) return;
+  lastBoard = html;
+  $("#board").innerHTML = html;
+}
+
+function boardRows(s) {
+  // Hidden scores: just the players, in join order, with no ranks or scores.
   if (s.hideScores) {
-    $("#noPlayers").hidden = s.players.length > 0;
-    $("#board").innerHTML = s.players.map((p) => {
+    return s.players.map((p) => {
       const buzzing = isBuzzMode(s.mode) && s.buzzer.current === p.id;
       const owns = s.mode === "hard" && s.buzzer.owner === p.id;
       return `<li class="${buzzing ? "buzzing" : ""}">
         ${avatarSVG(p.avatar, 34)}<span class="nm">${esc(p.name)}</span>${owns ? '<span class="tag owner">OWNER</span>' : ""}</li>`;
     }).join("");
-    return;
   }
   const sorted = [...s.players].sort((a, b) => b.score - a.score);
   const max = Math.max(1, ...sorted.map((p) => p.score));
-  $("#noPlayers").hidden = sorted.length > 0;
   let rank = 0, prevScore = null;
-  $("#board").innerHTML = sorted
+  return sorted
     .map((p, i) => {
       if (p.score !== prevScore) rank = i + 1;
       prevScore = p.score;
