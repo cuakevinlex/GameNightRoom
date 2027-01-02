@@ -199,6 +199,47 @@ func TestFinalTiesAndPlay(t *testing.T) {
 	}
 }
 
+// Correcting a score can change who holds which place. That never announces
+// anyone by itself, and never takes back someone who is already out.
+func TestFinalCorrectionsAnnounceNobody(t *testing.T) {
+	r, ps := newGame(t, "Ann", "Bob", "Cat", "Dan")
+	setScores(t, r, ps, 40, 30, 20, 10)
+	host(t, r, "setMode", M{"mode": "final"})
+	onScreen := func(want ...string) {
+		t.Helper()
+		if got := finalNames(view(r, RoleDisplay, "")); !reflect.DeepEqual(got, want) {
+			t.Fatalf("on screen: %v, want %v", got, want)
+		}
+	}
+	next := func() any { return view(r, RoleHost, "")["final"].(M)["next"] }
+
+	host(t, r, "finalReveal", nil)
+	onScreen("Cat")
+	host(t, r, "setScore", M{"playerId": ps[2].id, "score": 30}) // now level with Bob
+	onScreen("Cat")
+	if next() != 2 {
+		t.Fatalf("next = %v, want 2nd place", next())
+	}
+	host(t, r, "setScore", M{"playerId": ps[2].id, "score": 5}) // below Dan, who is now 3rd
+	onScreen("Cat")
+	if next() != 3 {
+		t.Fatalf("next = %v, want 3rd place", next())
+	}
+	host(t, r, "finalReveal", nil)
+	onScreen("Dan", "Cat")
+	host(t, r, "finalReveal", nil)
+	onScreen("Bob", "Dan", "Cat")
+	host(t, r, "finalReveal", nil)
+	onScreen("Ann", "Bob", "Dan", "Cat")
+
+	// Once everyone is out, they stay out, whatever is corrected.
+	host(t, r, "setScore", M{"playerId": ps[2].id, "score": 50})
+	onScreen("Cat", "Ann", "Bob", "Dan")
+	if f := view(r, RoleHost, "")["final"].(M); f["next"] != nil || f["shown"] != 3 {
+		t.Fatalf("host: %v", f)
+	}
+}
+
 func TestFinalNeedsStartedGame(t *testing.T) {
 	r := newRoom("TEST")
 	if _, err := r.Join("Ann"); err != nil {

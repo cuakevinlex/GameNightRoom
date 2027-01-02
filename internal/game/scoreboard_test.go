@@ -10,7 +10,7 @@ import (
 
 func newScoreboard(t *testing.T, teams ...string) (*Room, map[string]string) {
 	t.Helper()
-	r := NewStore(time.Hour).CreateScoreboard()
+	r := mustCreateScoreboard(t, NewStore(time.Hour))
 	ids := map[string]string{}
 	for _, n := range teams {
 		host(t, r, "addTeam", M{"name": n})
@@ -148,7 +148,7 @@ func version(r *Room) int {
 
 func TestCreateScoreboardDefaults(t *testing.T) {
 	s := NewStore(time.Hour)
-	r := s.CreateScoreboard()
+	r := mustCreateScoreboard(t, s)
 	if got, err := s.Get(r.Code()); err != nil || got != r {
 		t.Fatalf("store lookup: %v %v", got, err)
 	}
@@ -163,7 +163,7 @@ func TestCreateScoreboardDefaults(t *testing.T) {
 		t.Error("scoreboard state shouldn't carry game-show fields")
 	}
 	// A normal room is unchanged and says it's a game.
-	g := s.Create()
+	g := mustCreate(t, s)
 	if gs := view(g, RoleHost, ""); gs["kind"] != KindGame || gs["mode"] != "lobby" {
 		t.Errorf("game room = kind %v mode %v", gs["kind"], gs["mode"])
 	}
@@ -641,6 +641,27 @@ func TestScoreboardViewsByRole(t *testing.T) {
 	}
 }
 
+// Anyone with the room code can open the presenter page, so hidden scores must
+// not be in what it's sent.
+func TestHiddenScoreboardSendsNoScores(t *testing.T) {
+	r, ids := newScoreboard(t, "A", "B")
+	host(t, r, "addRound", M{"name": "Music"})
+	host(t, r, "awardPoints", M{"points": M{ids["B"]: 8.0}})
+	host(t, r, "setScreen", M{"screen": "hidden"})
+	for _, name := range []string{"A", "B"} {
+		if got := team(t, view(r, RoleDisplay, ""), name); len(got) != 3 || got["score"] != nil {
+			t.Errorf("presenter gets %v", got)
+		}
+	}
+	if got := team(t, view(r, RoleHost, ""), "B"); got["score"] != 8 || got["rounds"].([]int)[0] != 8 {
+		t.Errorf("the host should still see scores: %v", got)
+	}
+	host(t, r, "setScreen", M{"screen": "standings"})
+	if got := team(t, view(r, RoleDisplay, ""), "B"); got["score"] != 8 {
+		t.Errorf("scores should be back: %v", got)
+	}
+}
+
 func TestScoreboardAuthAndUnknownActions(t *testing.T) {
 	r, ids := newScoreboard(t, "A")
 	err := r.HostAction("not-the-host", "addTeam", M{"name": "B"})
@@ -684,7 +705,7 @@ func TestScoreboardActionsRefusedInGameRooms(t *testing.T) {
 
 func TestScoreboardEndRoom(t *testing.T) {
 	s := NewStore(time.Hour)
-	r := s.CreateScoreboard()
+	r := mustCreateScoreboard(t, s)
 	host(t, r, "endRoom", nil)
 	if !r.Closed() {
 		t.Fatal("not closed")

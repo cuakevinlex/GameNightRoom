@@ -94,6 +94,18 @@ test("waiting room: everyone waits until the host starts the game", async ({ bro
   await expect(face.locator(".av-value")).toHaveText("Cat");
   await alice.reload(); // saved on the server
   await expect(alice.locator('#avRows [data-part="face"] .av-value')).toHaveText("Cat");
+  // no quick tap is lost when updates come in late: Dog, Bear, Frog, Robot, Human
+  await alice.evaluate(async () => {
+    const draw = drawWhenFree;
+    drawWhenFree = (update) => setTimeout(draw, 120, update);
+    for (let i = 0; i < 5; i++) {
+      $("#avRows [data-part=face] [data-step='1']").click();
+      await new Promise((ok) => setTimeout(ok, 50));
+    }
+  });
+  await expect(alice.locator('#avRows [data-part="face"] .av-value')).toHaveText("Human");
+  await alice.waitForTimeout(300);
+  await expect(alice.locator('#avRows [data-part="face"] .av-value')).toHaveText("Human");
 
   await startGame(host);
   await expect(alice.locator("#avatarEditor")).toBeHidden(); // locked once the game starts
@@ -279,6 +291,15 @@ test("multiple choice: slider picks A–F, answers and reveal", async ({ browser
   await expect(alice.locator("#myScore")).toHaveText("10");
   await expect(bob.locator("#myScore")).toHaveText("-5"); // default wrong-answer penalty
   await expect(tv.locator(".dchoice.is-correct")).toContainText("F");
+
+  // oops, it was A: revealing that (and confirming) scores the question again
+  await expect(host.locator('[data-reveal="F"]')).toBeDisabled();
+  await host.click('[data-reveal="A"]');
+  await expect(bob.locator(".result")).toContainText("Correct! +10");
+  await expect(alice.locator(".result")).toContainText("it was A (−5)");
+  await expect(bob.locator("#myScore")).toHaveText("10");
+  await expect(alice.locator("#myScore")).toHaveText("-5");
+  await expect(tv.locator(".dchoice.is-correct")).toContainText("A");
 
   // next question with 2 choices
   await host.locator("#mcChoices").evaluate((el) => {
@@ -837,7 +858,8 @@ test("scoreboard: CSV export has the table and the log", async ({ browser }) => 
   const [download] = await Promise.all([host.waitForEvent("download"), host.click("#logCsv")]);
   expect(download.suggestedFilename()).toMatch(/^scoreboard-[A-Z]{4}\.csv$/);
   const csv = require("fs").readFileSync(await download.path(), "utf8");
-  const lines = csv.split("\n");
+  expect(csv[0]).toBe("\uFEFF"); // tells Excel it's UTF-8
+  const lines = csv.slice(1).split("\n");
   expect(lines[0]).toBe('"team","Music, part 1","other","total"');
   expect(lines[1]).toBe('"The ""Quoted"" Team","9","0","9"'); // ranked best first
   expect(lines[2]).toBe('"Owls","4","0","4"');
@@ -986,4 +1008,173 @@ test("locking the room stops new contestants but keeps the ones already in", asy
   await expect(tv.locator(".joinbox")).toBeVisible();
   await late.click("#joinBtn");
   await expect(late.locator("#myName")).toHaveText("Bob");
+});
+
+// --- many players, busy rooms ------------------------------------------------------
+
+// Joins without opening a page for each contestant.
+async function joinMany(page, code, names) {
+  for (const name of names) {
+    const res = await page.request.post("/api/join", { data: { code, name } });
+    expect(res.ok()).toBe(true);
+  }
+}
+
+// How many of these elements are not completely visible inside box.
+const cutOff = (page, selector, box) => page.evaluate(([selector, box]) => {
+  const b = document.querySelector(box).getBoundingClientRect();
+  return [...document.querySelectorAll(selector)].filter((el) => {
+    const r = el.getBoundingClientRect();
+    return !r.height || r.top < b.top - 1 || r.left < b.left - 1 || r.right > b.right + 1 || r.bottom > Math.min(b.bottom, innerHeight) + 1;
+  }).length;
+}, [selector, box]);
+
+for (const [width, height] of [[1280, 720], [1920, 1080]]) {
+  test(`presenter at ${height}p: nothing is cut off with 24 players`, async ({ browser }) => {
+    const { host, code } = await startRoom(browser);
+    const names = Array.from({ length: 24 }, (_, i) => (i % 5 ? `Player ${i + 1}` : `Bartholomew ${i + 1}`));
+    await joinMany(host, code, names);
+    const tv = await openPresenter(browser, code);
+    await tv.setViewportSize({ width, height });
+    const allVisible = async (selector, count, others, box = "#stage") => {
+      await expect(tv.locator(selector)).toHaveCount(count);
+      await expect.poll(() => cutOff(tv, `${selector}, ${others}`, box)).toBe(0);
+    };
+    await allVisible("#stage .lobby-names li", 24, ".break-title");
+
+    await startGame(host);
+    await host.evaluate(() => Promise.all(state.players.map((p, i) => act("setScore", { playerId: p.id, score: 200 - i }))));
+    await expect(tv.locator("#board .sc").last()).toHaveText("177");
+    await allVisible("#board li", 24, ".board > h2, .board summary", ".board");
+
+    await switchMode(host, "lockin");
+    await host.click("#liStart");
+    await expect(tv.locator("#stage .timer")).toBeVisible();
+    await allVisible("#stage .lobby-names li", 24, "#stage .sub, #stage .timer, #stage .count");
+
+    await switchMode(host, "break");
+    await allVisible("#stage .break-board li", 24, ".break-title");
+
+    await switchMode(host, "final");
+    await host.click("#finalAll");
+    await expect(tv.locator(".final-winner")).toContainText("Bartholomew 1 wins!");
+    await allVisible("#stage .final-rest li", 21, ".break-title, .final-winner, .pod-col");
+  });
+}
+
+test("host: clicks count while updates pour in, and buttons stay where they are", async ({ browser }) => {
+  const { host, code } = await startRoom(browser);
+  await host.setViewportSize({ width: 1440, height: 900 });
+  const alice = await joinPlayer(browser, code, "Alexandra");
+  await joinMany(host, code, ["Bob"]);
+  await startGame(host);
+
+  // A tag appearing on Alexandra's row doesn't move Bob's buttons.
+  const bobsButton = hostRow(host, "Bob").locator('[data-act="plus"]');
+  const before = await bobsButton.boundingBox();
+  await buzzBtn(alice).click();
+  await expect(hostRow(host, "Alexandra").locator(".tag")).toHaveText("#1");
+  expect(await bobsButton.boundingBox()).toEqual(before);
+
+  // The page is redrawn every 30 ms, much faster than anyone clicks.
+  await host.evaluate(() => { let n = 0; setInterval(() => act("setPoints", { points: 10 + (n++ % 2), penalty: 5 }), 30); });
+  await host.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+  for (let i = 0; i < 5; i++) {
+    await host.mouse.down();
+    await host.waitForTimeout(100);
+    await host.mouse.up();
+  }
+  await expect(hostRow(host, "Bob").locator(".score")).toHaveText("25");
+});
+
+test("a slow presenter screen skips to the latest scores instead of falling behind", async ({ browser }) => {
+  const { host, code } = await startRoom(browser);
+  await joinMany(host, code, ["Alice"]);
+  await startGame(host);
+  const tv = await openPresenter(browser, code);
+  await expect(tv.locator("#board .sc")).toHaveText("0");
+
+  // Drawing takes 0.1 s, and the page is busy (waiting for /busy) until all 20 changes have been made.
+  let finish;
+  const made = new Promise((ok) => (finish = ok));
+  await tv.route("**/busy", async (route) => { await made; await route.fulfill({ body: "" }); });
+  const busy = tv.evaluate(() => {
+    window.draws = 0;
+    const draw = renderBoard;
+    renderBoard = (s) => { draws++; draw(s); const end = performance.now() + 100; while (performance.now() < end); };
+    const wait = new XMLHttpRequest();
+    wait.open("GET", "/busy", false);
+    wait.send();
+  });
+  await host.evaluate(async () => { for (let i = 1; i <= 20; i++) await act("setScore", { playerId: state.players[0].id, score: i }); });
+  finish();
+  await busy;
+  await expect(tv.locator("#board .sc")).toHaveText("20");
+  expect(await tv.evaluate(() => draws)).toBeLessThan(10);
+});
+
+test("no page needs the internet, and the QR codes are there", async ({ browser, baseURL }) => {
+  const { host, code } = await startRoom(browser);
+  const sb = await startScoreboard(browser);
+  const elsewhere = [];
+  const ctx = await browser.newContext({ storageState: await host.context().storageState() });
+  ctx.on("request", (r) => { if (!r.url().startsWith(baseURL) && /^http/.test(r.url())) elsewhere.push(r.url()); });
+  for (const path of ["/", `/host?code=${code}`, `/play?code=${code}`, `/display?code=${code}`, `/scoreboard?code=${sb.code}`]) {
+    const page = await ctx.newPage();
+    await page.goto(path);
+    if (/host|display/.test(path)) await expect(page.locator("#qr svg")).toBeVisible();
+    await page.close();
+  }
+  expect(elsewhere).toEqual([]);
+});
+
+test("contestant on a keyboard: Ctrl+C doesn't answer C, and answering doesn't wind the clock back", async ({ browser }) => {
+  const { host, code } = await startRoom(browser);
+  const alice = await joinPlayer(browser, code, "Alice");
+  await startGame(host);
+  await switchMode(host, "mc");
+  await host.click("#mcStart");
+  const clock = alice.locator("#stage .timer-num");
+  await expect(clock).toHaveText("8"); // of 10 seconds
+
+  await alice.keyboard.press("Control+c");
+  await alice.keyboard.press("Meta+a");
+  await expect(alice.locator(".choice.selected")).toHaveCount(0);
+  // The server's reply is slow, so this is what the phone shows by itself.
+  await alice.route("**/api/player", async (route) => { await new Promise((ok) => setTimeout(ok, 1500)); await route.continue(); });
+  await alice.keyboard.press("c");
+  await expect(alice.locator('[data-choice="C"]')).toHaveClass(/selected/);
+  expect(+(await clock.textContent())).toBeLessThanOrEqual(8);
+  await expect(hostRow(host, "Alice").locator(".tag")).toHaveText("C");
+});
+
+test("expert round: R resets the buzzers even from the owner dropdown, without picking Rob", async ({ browser }) => {
+  const { host, code } = await startRoom(browser);
+  await joinMany(host, code, ["Alice", "Rob"]);
+  await startGame(host);
+  await switchMode(host, "hard");
+  await host.selectOption("#ownerSelect", { label: "Alice" });
+  await expect(hostRow(host, "Alice").locator(".tag")).toHaveText("OWNER");
+  await host.click("#buzzToggle");
+  await expect(host.locator("#buzzStatus")).toHaveText("Buzzers locked");
+
+  await host.focus("#ownerSelect");
+  await host.keyboard.press("r");
+  await expect(host.locator("#buzzStatus")).toHaveText("Buzzers open");
+  await expect(host.locator("#ownerSelect option:checked")).toHaveText("Alice");
+  await expect(hostRow(host, "Alice").locator(".tag")).toHaveText("OWNER");
+});
+
+test("CSV export: a name can't become a spreadsheet formula", async ({ browser }) => {
+  const { host, code } = await startRoom(browser);
+  await joinMany(host, code, ["=1+1", "Zoë"]);
+  await startGame(host);
+  await hostRow(host, "=1+1").locator('[data-act="minus"]').click();
+  await hostRow(host, "Zoë").locator('[data-act="plus"]').click();
+  await expect(host.locator("#pointLog li")).toHaveCount(2);
+  const [download] = await Promise.all([host.waitForEvent("download"), host.click("#logCsv")]);
+  const csv = require("fs").readFileSync(await download.path(), "utf8");
+  expect(csv[0]).toBe("\uFEFF"); // tells Excel it's UTF-8
+  expect(csv).toContain(`"'=1+1","-5","-5","Host adjustment"`); // the name is marked as text, the numbers stay numbers
+  expect(csv).toContain('"Zoë","5","5","Host adjustment"');
 });

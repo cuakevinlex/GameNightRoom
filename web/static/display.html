@@ -19,6 +19,7 @@
   <div id="screen" class="display" hidden>
     <header>
       <div class="logo">Game Night <span>Room</span></div>
+      <button id="soundBtn" class="btn" hidden>Enable sound</button>
       <div class="joinbox">
         <div>
           <div class="muted">Join at <b id="joinHost" style="color:var(--text)"></b></div>
@@ -28,10 +29,10 @@
       </div>
       <div id="lockedBox" class="locked-box" hidden>🔒 Room locked</div>
     </header>
-    <section class="dstage" id="stage"></section>
+    <section class="dstage" id="stage"><div id="stageBody" class="dstage-body"></div></section>
     <aside class="panel board">
       <h2>Scoreboard</h2>
-      <ol id="board"></ol>
+      <div id="boardBox"><ol id="board"></ol></div>
       <p id="noPlayers" class="muted">Waiting for players…</p>
       <details id="historyBox" class="dhistory" hidden>
         <summary title="Click (or press H) to show or hide"><h2>Point history</h2></summary>
@@ -40,9 +41,7 @@
     </aside>
   </div>
 
-  <button id="soundBtn" class="btn overlay-btn" hidden>Enable sound</button>
-
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+  <script src="/vendor/qrcode.min.js"></script>
   <script src="/config.js"></script>
   <script src="/common.js"></script>
   <script src="/avatar.js"></script>

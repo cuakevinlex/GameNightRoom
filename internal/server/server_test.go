@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -233,6 +235,83 @@ func TestEventStreamRejections(t *testing.T) {
 	}
 	if m := openEvents(t, srv, "code="+code+"&role=display").next(t); m["code"] != code {
 		t.Errorf("display = %v", m)
+	}
+}
+
+// A phone that vanished without closing its connection stops answering pings, and
+// the host then sees it as disconnected.
+func TestSilentPhonesAreDropped(t *testing.T) {
+	srv := httptest.NewServer(New(Options{Store: game.NewStore(time.Hour), PingEvery: 100 * time.Millisecond}))
+	t.Cleanup(srv.Close)
+	code, ht, tokens := room(t, srv, "Gone", "There", "Old page")
+
+	openEvents(t, srv, "code="+code+"&role=player&pong=1&token="+tokens[0]) // never answers
+	there := openEvents(t, srv, "code="+code+"&role=player&pong=1&token="+tokens[1])
+	openEvents(t, srv, "code="+code+"&role=player&token="+tokens[2]) // doesn't know about answering
+	go func() {
+		for there.sc.Scan() {
+			if there.sc.Text() == "event: ping" {
+				b, _ := json.Marshal(map[string]any{"code": code, "token": tokens[1], "action": "pong"})
+				if res, err := http.Post(srv.URL+"/api/player", "application/json", bytes.NewReader(b)); err == nil {
+					res.Body.Close()
+				}
+			}
+		}
+	}()
+
+	online := func() map[string]bool {
+		out := map[string]bool{}
+		for _, p := range openEvents(t, srv, "code="+code+"&role=host&token="+ht).next(t)["players"].([]any) {
+			p := p.(map[string]any)
+			out[p["name"].(string)] = p["online"].(bool)
+		}
+		return out
+	}
+	if got := online(); !got["Gone"] || !got["There"] || !got["Old page"] {
+		t.Fatalf("everyone should start connected: %v", got)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for online()["Gone"] {
+		if time.Now().After(deadline) {
+			t.Fatal("the silent phone still counts as connected")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if got := online(); !got["There"] || !got["Old page"] {
+		t.Fatalf("dropped a phone that's still there: %v", got)
+	}
+}
+
+// A buzz counts from when the whole request is in, so opening one early and
+// finishing it later doesn't jump the queue.
+func TestHalfSentBuzzGainsNothing(t *testing.T) {
+	srv := newTestServer(t)
+	code, ht, tokens := room(t, srv, "Sly", "Fair")
+	body := fmt.Sprintf(`{"code":%q,"token":%q,"action":"buzz"}`, code, tokens[0])
+	conn, err := net.Dial("tcp", strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fmt.Fprintf(conn, "POST /api/player HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n%s", len(body), body[:10])
+	time.Sleep(50 * time.Millisecond)
+	post(t, srv, "/api/player", map[string]any{"code": code, "token": tokens[1], "action": "buzz"})
+	fmt.Fprint(conn, body[10:])
+	if res, err := http.ReadResponse(bufio.NewReader(conn), nil); err != nil || res.StatusCode != 200 {
+		t.Fatalf("Sly's buzz: %v %v", res, err)
+	}
+	q := openEvents(t, srv, "code="+code+"&role=host&token="+ht).next(t)["buzzer"].(map[string]any)["queue"].([]any)
+	if len(q) != 2 || q[0].(map[string]any)["name"] != "Fair" {
+		t.Fatalf("queue = %v", q)
+	}
+}
+
+func TestFullServerAnswers503(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeErr(rec, &game.Error{Msg: "full", Kind: game.KindUnavailable})
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want 503", rec.Code)
 	}
 }
 

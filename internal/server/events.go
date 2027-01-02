@@ -9,14 +9,19 @@ import (
 	"gamenightroom/internal/game"
 )
 
-// pingInterval keeps idle streams alive through proxies (Cloudflare drops
-// connections idle for 100s) and lets clients detect a dead stream: the
-// browser reconnects if it hears nothing for a while.
-const pingInterval = 15 * time.Second
+// Pings keep idle streams alive through proxies (Cloudflare drops connections
+// idle for 100s) and let clients detect a dead stream: the browser reconnects if
+// it hears nothing for a while.
+const defaultPingEvery = 15 * time.Second
 
 // events streams a room's state to one browser with Server-Sent Events.
 // Every message is the full state for that role, so a reconnecting client is
 // always fully up to date.
+//
+// A phone that drops off the Wi-Fi doesn't say goodbye, and writing to it keeps
+// "working" for many minutes. So phones answer each ping (with the "pong"
+// action), and one that misses two is given up on: the host then sees it as
+// disconnected. "pong=1" says the page does that; older pages don't.
 func (s *server) events(w http.ResponseWriter, req *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -53,7 +58,8 @@ func (s *server) events(w http.ResponseWriter, req *http.Request) {
 	}
 	defer watcher.Close()
 
-	ping := time.NewTicker(pingInterval)
+	answersPings := q.Get("pong") == "1"
+	ping := time.NewTicker(s.pingEvery)
 	defer ping.Stop()
 	for {
 		state, wake := watcher.Next()
@@ -68,6 +74,9 @@ func (s *server) events(w http.ResponseWriter, req *http.Request) {
 		select {
 		case <-wake:
 		case <-ping.C:
+			if answersPings && watcher.SilentFor() > s.pingEvery*5/2 {
+				return // if it's alive after all, the browser simply reconnects
+			}
 			if _, err := fmt.Fprint(w, "event: ping\ndata: {}\n\n"); err != nil {
 				return
 			}

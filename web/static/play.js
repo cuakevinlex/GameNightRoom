@@ -11,7 +11,7 @@ const UNDO_GRACE_MS = 1500; // ignore Undo this soon after, it's a stray second 
 // Avatar editor: what it shows, and whether that's ahead of the server.
 let myAvatar = null;
 let avatarDirty = false; // a colour is being dragged and isn't sent yet
-let avatarPending = 0; // edits sent but not answered yet
+let avatarSent = null; // the last look sent, until an update shows it: older ones can still come in
 const canEditAvatar = (s) => s.mode === "lobby" || s.mode === "break";
 let lastFinalShown = null;
 const AV_ROWS = [["face", "Face"], ["hair", "Hair / hat"], ["eyes", "Eyes"], ["mouth", "Mouth"]];
@@ -89,11 +89,9 @@ function render() {
   // Scores the host hides (or final places not announced yet) arrive as null.
   const hidden = s.me.score == null;
   $("#myScore").textContent = scoreText(s.me.score);
-  const sorted = [...s.players].sort((a, b) => b.score - a.score);
-  const rank = sorted.findIndex((p) => p.score === s.me.score) + 1;
   $("#myRank").textContent = s.mode === "lobby" ? "Waiting room"
     : s.mode === "final" ? "Game over"
-    : hidden ? "Scores are secret" : `Rank #${rank} of ${s.players.length}`;
+    : hidden ? "Scores are secret" : `Rank #${s.me.rank} of ${s.count}`;
   document.title = hidden ? s.me.name : `${s.me.name} · ${s.me.score} pts`;
   if (s.mode === "lobby") renderLobby(s);
   else if (isBuzzMode(s.mode)) renderBuzzer(s);
@@ -161,21 +159,21 @@ function setLockIn(done) {
 function renderBuzzer(s) {
   const b = s.buzzer;
   const me = s.me.id;
-  const idx = b.queue.findIndex((q) => q.id === me);
+  // Phones are sent only their own buzz and the one being answered; pos is the place in the queue.
+  const mine = b.queue.find((q) => q.id === me);
   const cur = b.queue.find((q) => q.id === b.current);
   let cls, label, sub;
 
-  if (idx >= 0) {
-    const mine = b.queue[idx];
+  if (mine) {
     if (mine.status === "correct") { cls = "win"; label = "✓"; sub = `${mine.steal ? "Stolen" : "Correct"}! +${mine.points}`; }
     else if (mine.status === "wrong") {
       cls = "wrong"; label = mine.timedOut ? "TIME" : "✗";
       sub = (mine.timedOut ? "Time's up!" : "Not this time") + (s.mode === "hard" ? " — you can buzz again next question" : "");
     }
     else if (b.current === me && mine.steal) { cls = "win"; label = "STEAL!"; sub = `Answer now to steal +${mine.points}!`; }
-    else if (b.current === me && idx === 0) { cls = "win"; label = "FIRST!"; sub = "You buzzed in first — answer now!"; }
+    else if (b.current === me && mine.pos === 1) { cls = "win"; label = "FIRST!"; sub = "You buzzed in first — answer now!"; }
     else if (b.current === me) { cls = "win"; label = "YOU'RE UP!"; sub = "Your turn — answer now!"; }
-    else { cls = "queued"; label = "#" + (idx + 1); sub = cur ? `${cur.name} is answering…` : "You're in the queue"; }
+    else { cls = "queued"; label = "#" + mine.pos; sub = cur ? `${cur.name} is answering…` : "You're in the queue"; }
   } else if (pendingBuzzRound === b.round && b.open) {
     cls = "queued pressed"; label = "…"; sub = "Buzzing…";
   } else if (cur && b.currentStatus === "correct") {
@@ -194,10 +192,9 @@ function renderBuzzer(s) {
   // Expert round: tell everyone whose round it is and what a steal is worth.
   let banner = "";
   if (s.mode === "hard" && b.owner) {
-    const owner = s.players.find((p) => p.id === b.owner);
     banner = b.owner === me
       ? `<div class="owner-line"><b>Your round</b> · Correct = +${b.ownerPoints}</div>`
-      : `<div class="owner-line">${esc(owner ? owner.name : "?")}'s round · buzz first to steal <b>+${b.stealPoints}</b></div>`;
+      : `<div class="owner-line">${esc(b.ownerName)}'s round · buzz first to steal <b>+${b.stealPoints}</b></div>`;
   }
 
   $("#stage").innerHTML = `${banner}<button class="buzz ${cls}" id="buzzBtn" aria-label="Buzz">${label}</button>
@@ -221,6 +218,7 @@ function buzz(e) {
 }
 
 document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return; // Ctrl+C copies, it doesn't answer C
   if (e.code === "Space" && !e.target.matches("input") && state && isBuzzMode(state.mode)) buzz(e);
   if (e.code === "Space" && !e.target.matches("input") && state && state.mode === "lockin" && !state.lockin.mine) { e.preventDefault(); setLockIn(true); }
   if (state && state.mode === "mc" && !e.target.matches("input")) {
@@ -309,11 +307,13 @@ function setupAvatarEditor() {
 
 function sendAvatar() {
   avatarDirty = false;
-  avatarPending++;
+  avatarSent = { ...myAvatar };
   drawAvatarEditor();
-  playerAct("avatar", { avatar: myAvatar })
-    .catch((err) => { toast(err.message); myAvatar = null; })
-    .finally(() => { avatarPending--; if (state) renderAvatarEditor(state); });
+  playerAct("avatar", { avatar: avatarSent }).catch((err) => {
+    toast(err.message);
+    avatarSent = null;
+    renderAvatarEditor(state); // back to the look the server has
+  });
 }
 
 function renderAvatarEditor(s) {
@@ -321,7 +321,9 @@ function renderAvatarEditor(s) {
   $("#avatarEditor").hidden = !on;
   $("#gameView").classList.toggle("editing", on);
   if (!on) return;
-  if (!myAvatar || (!avatarDirty && !avatarPending)) myAvatar = { ...s.me.avatar };
+  const look = s.me.avatar;
+  if (avatarSent && Object.keys(look).every((k) => look[k] === avatarSent[k])) avatarSent = null;
+  if (!myAvatar || (!avatarDirty && !avatarSent)) myAvatar = { ...look };
   drawAvatarEditor();
 }
 

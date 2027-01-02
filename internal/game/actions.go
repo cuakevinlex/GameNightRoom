@@ -2,6 +2,7 @@ package game
 
 import (
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -44,7 +45,7 @@ func (r *Room) hostAction(action string, data M) error {
 		r.resetBuzzer(true)
 	case "setMode":
 		mode, _ := data["mode"].(string)
-		if mode != "buzzer" && mode != "hard" && mode != "mc" && mode != "lockin" && mode != "break" && mode != "final" {
+		if !gameModes[mode] || mode == "lobby" {
 			return errBad("Unknown mode")
 		}
 		if mode != r.mode {
@@ -52,7 +53,7 @@ func (r *Room) hostAction(action string, data M) error {
 			r.endLockIn(lockInHost)
 			r.mode = mode
 			if mode == "final" {
-				r.finalShown = 0 // the podium is announced afresh each time
+				r.finalShown = map[string]bool{} // the podium is announced afresh each time
 				r.buzzOpen = false
 			} else if r.buzzMode() {
 				r.resetBuzzer(true)
@@ -81,12 +82,7 @@ func (r *Room) hostAction(action string, data M) error {
 		if r.mode != "final" {
 			return errBad("End the game first")
 		}
-		steps := len(podiumSteps(r.placings()))
-		if truthy(data["all"]) {
-			r.finalShown = steps
-		} else if r.finalShown < steps {
-			r.finalShown++
-		}
+		r.revealPlace(truthy(data["all"]))
 	case "setPoints":
 		r.points = toInt(data["points"], r.points, 0, maxScore)
 		r.penalty = toInt(data["penalty"], r.penalty, 0, maxScore)
@@ -116,6 +112,7 @@ func (r *Room) hostAction(action string, data M) error {
 			p := r.players[id]
 			r.addPoints(p, -p.score, "Scores reset")
 		}
+		r.mcScored = nil // those points are gone, so correcting the letter mustn't take them back again
 	case "undoPoints":
 		if err := r.undoPoints(toInt(data["entryId"], 0, 0, 1<<31-1)); err != nil {
 			return err
@@ -170,6 +167,7 @@ func (r *Room) hostAction(action string, data M) error {
 		r.mcChoices = toInt(data["choices"], defaultChoices, minChoices, maxChoices)
 		r.mcAnswers = map[string]string{}
 		r.mcCorrect = ""
+		r.mcScored = nil
 		r.openMC()
 	case "mcSetOpen":
 		if r.mcStarted && r.mcCorrect == "" {
@@ -186,9 +184,15 @@ func (r *Room) hostAction(action string, data M) error {
 		if !r.isChoice(correct) {
 			return r.choiceError()
 		}
-		if !r.mcStarted || r.mcCorrect != "" {
+		if !r.mcStarted || r.mcCorrect == correct {
 			return errBad("Nothing to reveal")
 		}
+		// Revealed the wrong letter? Revealing the right one takes back the
+		// points the first one gave, then scores the question again.
+		for _, e := range r.mcScored {
+			r.reverse(e)
+		}
+		r.mcScored = nil
 		r.mcOpen = false
 		r.mcCorrect = correct
 		// Right answers score; wrong picks lose the wrong-answer penalty.
@@ -202,7 +206,9 @@ func (r *Room) hostAction(action string, data M) error {
 			if choice != correct {
 				delta = -r.penalty
 			}
-			r.addPoints(r.players[pid], delta, mcReason(r.mcRound, choice, correct))
+			if e := r.addPoints(r.players[pid], delta, mcReason(r.mcRound, choice, correct)); e != nil {
+				r.mcScored = append(r.mcScored, e)
+			}
 		}
 	// lock-in mode
 	case "lockInSetSeconds":
@@ -232,15 +238,23 @@ func (r *Room) hostAction(action string, data M) error {
 	return nil
 }
 
-// PlayerAction runs a contestant command ("buzz", "answer", "lockIn" or "avatar") for the player owning token.
+// PlayerAction runs a contestant command ("buzz", "answer", "lockIn", "avatar" or "pong") for the player owning token.
 func (r *Room) PlayerAction(token, action string, data M) error {
+	return r.PlayerActionAt(time.Now(), token, action, data)
+}
+
+// PlayerActionAt is PlayerAction for a command that arrived at the given time, which is what buzzes are ranked by.
+func (r *Room) PlayerActionAt(arrived time.Time, token, action string, data M) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	pid, ok := r.tokens[token]
 	if !ok || token == "" {
 		return &Error{"You are not in this room", KindForbidden}
 	}
+	r.players[pid].seen = arrived
 	switch action {
+	case "pong":
+		return nil // their page answering a ping: it only shows they're still there
 	case "buzz":
 		if !r.buzzMode() || !r.buzzOpen {
 			return errBad("Buzzers are locked")
@@ -255,12 +269,14 @@ func (r *Room) PlayerAction(token, action string, data M) error {
 		}
 		// The expert round has a single buzzer: nobody can buzz while someone is
 		// answering. A wrong answer frees it for everyone else.
-		if r.mode == "hard" {
-			if cur := r.currentBuzz(); cur != nil && cur.status == "" {
+		if cur := r.currentBuzz(); r.mode == "hard" && cur != nil && cur.status == "" {
+			if !arrived.Before(cur.at) {
 				return errBad("Too late — " + r.players[cur.id].name + " is answering")
 			}
+			// This buzz was first after all (see addBuzz), so it takes over.
+			r.buzzes = slices.DeleteFunc(r.buzzes, func(b *buzz) bool { return b == cur })
 		}
-		r.buzzes = append(r.buzzes, &buzz{id: pid, at: time.Now()})
+		r.addBuzz(pid, arrived)
 	case "answer":
 		choice, _ := data["choice"].(string)
 		if !r.isChoice(choice) {
@@ -305,6 +321,18 @@ func (r *Room) PlayerAction(token, action string, data M) error {
 		return errBad("Unknown action")
 	}
 	r.afterChange()
-	r.changed()
+	r.changedByPlayer()
 	return nil
+}
+
+// addBuzz queues a buzz by when it arrived. Being first to get the room's lock
+// doesn't mean being first to buzz: in a big room the wait for it can be longer
+// than the gap between two people.
+func (r *Room) addBuzz(pid string, arrived time.Time) {
+	i := len(r.buzzes)
+	for i > 0 && arrived.Before(r.buzzes[i-1].at) {
+		i--
+		r.buzzes[i].turnStart = time.Time{} // not their turn after all: the clock restarts when it is
+	}
+	r.buzzes = slices.Insert(r.buzzes, i, &buzz{id: pid, at: arrived})
 }

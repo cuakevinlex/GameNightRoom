@@ -2,7 +2,9 @@ package game
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -33,7 +35,23 @@ func newGame(t *testing.T, names ...string) (*Room, []tp) {
 	return r, ps
 }
 
-func mustCreate(t *testing.T, s *Store) *Room { return s.Create() }
+func mustCreate(t *testing.T, s *Store) *Room {
+	t.Helper()
+	r, err := s.Create()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func mustCreateScoreboard(t *testing.T, s *Store) *Room {
+	t.Helper()
+	r, err := s.CreateScoreboard()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
 
 func host(t *testing.T, r *Room, action string, data M) {
 	t.Helper()
@@ -279,6 +297,58 @@ func TestBuzzerQueueAndJudging(t *testing.T) {
 	if err := play(r, c, "buzz", nil); err == nil {
 		t.Fatal("buzz accepted while locked by host")
 	}
+}
+
+// Buzzes rank by when they arrived, even if a later one is handled first.
+func TestBuzzesRankByArrival(t *testing.T) {
+	r, ps := newGame(t, "Alice", "Bob", "Cara")
+	host(t, r, "setTimer", M{"seconds": 10})
+	t0 := time.Now()
+	buzz := func(p tp, ms time.Duration) {
+		t.Helper()
+		if err := r.PlayerActionAt(t0.Add(ms*time.Millisecond), p.token, "buzz", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	buzz(ps[1], 5)
+	r.mu.Lock()
+	r.buzzes[0].turnStart = time.Now().Add(-8 * time.Second) // Bob has been "answering" for a while
+	r.mu.Unlock()
+	buzz(ps[2], 9)
+	buzz(ps[0], 2) // Alice was first, but had to wait for the room's lock
+
+	q := queue(r)
+	for i, want := range []struct {
+		id string
+		ms int64
+	}{{ps[0].id, 0}, {ps[1].id, 3}, {ps[2].id, 7}} {
+		if q[i]["id"] != want.id || q[i]["ms"] != want.ms || q[i]["pos"] != i+1 {
+			t.Fatalf("queue = %v", q)
+		}
+	}
+	if cur := buzzerState(r)["current"]; cur != ps[0].id {
+		t.Fatalf("answering: %v, want Alice", cur)
+	}
+	// Bob gets his full time once it really is his turn.
+	host(t, r, "buzzWrong", M{"playerId": ps[0].id})
+	if left := buzzerState(r)["timer"].(M)["remainingMs"].(int64); left < 9000 {
+		t.Fatalf("Bob has %d ms left, want the full 10 s", left)
+	}
+
+	// The expert round has a single buzzer, and it goes to whoever was first.
+	host(t, r, "setMode", M{"mode": "hard"})
+	host(t, r, "setOwner", M{"playerId": ps[2].id})
+	t0 = time.Now()
+	buzz(ps[1], 5)
+	buzz(ps[0], 2)
+	if err := r.PlayerActionAt(t0.Add(3*time.Millisecond), ps[2].token, "buzz", nil); err == nil {
+		t.Fatal("Cara was later than Alice")
+	}
+	if q := queue(r); len(q) != 1 || q[0]["id"] != ps[0].id {
+		t.Fatalf("expert round: queue = %v, want just Alice", q)
+	}
+	host(t, r, "buzzWrong", M{"playerId": ps[0].id})
+	mustPlay(t, r, ps[1], "buzz", nil) // Bob isn't locked out by the turn he didn't get
 }
 
 func TestModeSwitching(t *testing.T) {
@@ -608,6 +678,156 @@ func TestWatcherOnlineStatusAndWakeups(t *testing.T) {
 	}
 }
 
+// Everyone answering at once reaches the screens as a few updates, not one each.
+func TestBurstsAreMerged(t *testing.T) {
+	names := make([]string, 30)
+	for i := range names {
+		names[i] = fmt.Sprintf("P%d", i)
+	}
+	r, ps := newGame(t, names...)
+	host(t, r, "setMode", M{"mode": "mc"})
+	host(t, r, "mcStart", nil)
+	w, err := r.Watch(RoleDisplay, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	_, wake := w.Next()
+
+	start := time.Now()
+	go func() {
+		for _, p := range ps {
+			_ = play(r, p, "answer", M{"choice": "A"})
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	updates, answered := 0, 0
+	for answered < len(ps) {
+		select {
+		case <-wake:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("only saw %d answers", answered)
+		}
+		var st M
+		if st, wake = w.Next(); st != nil {
+			updates++
+			answered = st["mc"].(M)["answered"].(int)
+		}
+	}
+	if most := int(time.Since(start)/minUpdateGap) + 2; updates > most {
+		t.Fatalf("%d updates for one burst, want at most %d", updates, most)
+	}
+
+	// What the host does is never held back, not even during a burst.
+	mustPlay(t, r, ps[0], "answer", M{"choice": "B"})
+	mustPlay(t, r, ps[1], "answer", M{"choice": "B"})
+	_, wake = w.Next()
+	host(t, r, "mcSetOpen", M{"open": false})
+	select {
+	case <-wake:
+	default:
+		t.Fatal("the host's change was held back")
+	}
+}
+
+// Connecting and dropping only concerns the host's page, and there's nothing to save.
+func TestConnectingIsNotSaved(t *testing.T) {
+	s := NewStore(time.Hour)
+	r := mustCreate(t, s)
+	ann := joinTP(t, r, "Ann")
+	dirty := func() bool {
+		select {
+		case <-s.dirty:
+			return true
+		default:
+			return false
+		}
+	}
+	dirty() // creating and joining did mark it
+	hostPage, _ := r.Watch(RoleHost, r.HostToken())
+	tv, _ := r.Watch(RoleDisplay, "")
+	hostPage.Next()
+	tv.Next()
+
+	phone, err := r.Watch(RolePlayer, ann.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, online := range []bool{true, false} {
+		if !online {
+			phone.Close()
+		}
+		if dirty() {
+			t.Fatalf("online=%v asked for a save", online)
+		}
+		st, _ := hostPage.Next()
+		if st == nil || st["players"].([]M)[0]["online"] != online {
+			t.Fatalf("host should see online=%v: %v", online, st)
+		}
+		if st, _ := tv.Next(); st != nil {
+			t.Fatal("the presenter got an update about a connection")
+		}
+	}
+	host(t, r, "startGame", nil)
+	if !dirty() {
+		t.Fatal("a real change should be saved")
+	}
+}
+
+// A phone's update must not grow with the number of players, except where it
+// shows them all.
+func TestPhonesOnlyGetWhatTheyShow(t *testing.T) {
+	phone := func(n int, mode string) (M, int) {
+		names := make([]string, n)
+		for i := range names {
+			names[i] = fmt.Sprintf("Player %03d", i)
+		}
+		r, ps := newGame(t, names...)
+		for i, p := range ps {
+			host(t, r, "setScore", M{"playerId": p.id, "score": 100 + i})
+			mustPlay(t, r, p, "buzz", nil)
+		}
+		if mode != "buzzer" {
+			host(t, r, "setMode", M{"mode": mode})
+		}
+		if mode == "mc" {
+			host(t, r, "mcStart", nil)
+		}
+		if mode == "lockin" {
+			host(t, r, "lockInStart", nil)
+			for _, p := range ps[1:] {
+				mustPlay(t, r, p, "lockIn", nil)
+			}
+		}
+		v := view(r, RolePlayer, ps[n-2].id)
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v, len(b)
+	}
+	for _, mode := range []string{"buzzer", "hard", "mc", "lockin"} {
+		_, small := phone(10, mode)
+		v, big := phone(200, mode)
+		if big > small+50 {
+			t.Errorf("%s: %d bytes with 10 players, %d with 200", mode, small, big)
+		}
+		if len(v["players"].([]M)) != 0 || v["count"] != 200 || v["me"].(M)["rank"] != 2 {
+			t.Errorf("%s: players %d, count %v, rank %v", mode, len(v["players"].([]M)), v["count"], v["me"].(M)["rank"])
+		}
+	}
+	// In the queue a phone finds itself, at its real position, and the one answering.
+	v, _ := phone(200, "buzzer")
+	q := v["buzzer"].(M)["queue"].([]M)
+	if len(q) != 2 || q[0]["pos"] != 1 || q[0]["id"] != v["buzzer"].(M)["current"] || q[1]["pos"] != 199 || q[1]["id"] != v["me"].(M)["id"] {
+		t.Errorf("queue = %v", q)
+	}
+	// On a break it does show everyone.
+	if v, _ := phone(20, "break"); len(v["players"].([]M)) != 20 || v["players"].([]M)[3]["score"] != 103 {
+		t.Errorf("break: %v", v["players"])
+	}
+}
+
 // --- store -------------------------------------------------------------------------
 
 func TestStore(t *testing.T) {
@@ -637,6 +857,42 @@ func TestStore(t *testing.T) {
 	}
 	if _, err := s.Get(r.Code()); err == nil {
 		t.Fatal("deleted room still found")
+	}
+}
+
+// A flood of new rooms can't lock up the server, use up every code, or push out
+// rooms that are in use.
+func TestStoreLimit(t *testing.T) {
+	s := NewStore(time.Hour)
+	s.maxRooms = 3
+	joined, watched, empty := mustCreate(t, s), mustCreate(t, s), mustCreate(t, s)
+	joinTP(t, joined, "Ann")
+	w, err := watched.Watch(RoleHost, watched.HostToken())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fresh := mustCreate(t, s) // takes the place of the room nobody uses
+	if _, err := s.Get(empty.Code()); err == nil || !empty.Closed() {
+		t.Error("the unused room should have made way")
+	}
+	for _, r := range []*Room{joined, watched, fresh} {
+		mustGet(t, s, r.Code())
+	}
+
+	joinTP(t, fresh, "Bob")
+	_, err = s.Create() // now every room is in use
+	wantKind(t, err, KindUnavailable)
+	_, err = s.CreateScoreboard()
+	wantKind(t, err, KindUnavailable)
+	if s.Len() != 3 {
+		t.Errorf("%d rooms, want 3", s.Len())
+	}
+
+	w.Close()
+	mustCreateScoreboard(t, s)
+	if s.Len() != 3 || !watched.Closed() {
+		t.Error("a room that's no longer open anywhere should make way")
 	}
 }
 
@@ -988,4 +1244,60 @@ func TestAvatarOptionsMatchFrontend(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Revealing another letter afterwards fixes a slip: the points for the first one
+// are taken back and the question is scored again.
+func TestMultipleChoiceCorrectTheReveal(t *testing.T) {
+	r, ps := newGame(t, "Ann", "Bob", "Cat", "Dan", "Eve")
+	host(t, r, "setMode", M{"mode": "mc"})
+	host(t, r, "mcStart", nil)
+	for i, c := range []string{"B", "C", "B", "B"} { // Eve doesn't answer
+		mustPlay(t, r, ps[i], "answer", M{"choice": c})
+	}
+	scores := func(want ...int) {
+		t.Helper()
+		sums := map[string]int{}
+		for _, e := range hostLog(r) {
+			sums[e["playerId"].(string)] += e["delta"].(int)
+		}
+		for i, w := range want {
+			if p := ps[i]; r.players[p.id] != nil && (score(r, p) != w || sums[p.id] != w) {
+				t.Errorf("%s has %d (log says %d), want %d", p.name, score(r, p), sums[p.id], w)
+			}
+		}
+	}
+	host(t, r, "mcReveal", M{"correct": "B"})
+	scores(10, -5, 10, 10, 0)
+	if err := hostErr(r, "mcReveal", M{"correct": "B"}); err == nil {
+		t.Error("revealing the same letter twice should do nothing")
+	}
+
+	host(t, r, "kick", M{"playerId": ps[2].id}) // Cat has left meanwhile
+	for _, e := range hostLog(r) {              // and Dan's points were already undone by hand
+		if e["playerId"] == ps[3].id {
+			host(t, r, "undoPoints", M{"entryId": e["id"]})
+			break
+		}
+	}
+	scores(10, -5, 0, 0, 0)
+
+	host(t, r, "mcReveal", M{"correct": "C"})
+	scores(-5, 10, 0, -5, 0)
+	if mc := view(r, RolePlayer, ps[1].id)["mc"].(M); mc["correct"] != "C" || mc["open"] != false {
+		t.Errorf("phone sees %v", mc)
+	}
+	host(t, r, "mcReveal", M{"correct": "B"}) // and back again
+	scores(10, -5, 0, 10, 0)
+
+	// The next question starts clean: nothing from this one is touched.
+	host(t, r, "mcStart", nil)
+	mustPlay(t, r, ps[4], "answer", M{"choice": "A"})
+	host(t, r, "mcReveal", M{"correct": "A"})
+	scores(10, -5, 0, 10, 10)
+
+	// After a reset there is nothing left to take back.
+	host(t, r, "resetScores", nil)
+	host(t, r, "mcReveal", M{"correct": "B"})
+	scores(0, 0, 0, 0, -5)
 }

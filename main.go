@@ -37,6 +37,7 @@ const (
 	roomTTL      = 12 * time.Hour // rooms idle this long are removed
 	janitorEvery = 5 * time.Minute
 	saveEvery    = time.Second // with -state: the most often the file is rewritten
+	drainTimeout = 3 * time.Second
 )
 
 func main() {
@@ -61,19 +62,19 @@ func main() {
 	defer stop()
 
 	store := game.NewStore(roomTTL)
-	saverDone := make(chan struct{})
+	stopSaving := func() {}
 	if *statePath != "" {
 		n, err := store.Load(*statePath)
 		if err != nil {
 			log.Fatalf("can't load saved rooms: %v\n(move the file away to start with no rooms)", err)
 		}
+		// Save once right away, so a folder we can't write to is noticed now and
+		// not when the game is lost.
+		if err := store.Save(*statePath); err != nil {
+			log.Fatalf("can't save rooms: %v\n(make the folder writable, or start without -state)", err)
+		}
 		fmt.Printf("Loaded %d saved room(s) from %s\n", n, *statePath)
-		go func() {
-			store.RunSaver(ctx, *statePath, saveEvery, log.Printf)
-			close(saverDone)
-		}()
-	} else {
-		close(saverDone)
+		stopSaving = startSaving(store, *statePath)
 	}
 	go store.RunJanitor(ctx, janitorEvery)
 
@@ -98,13 +99,7 @@ func main() {
 		opt.Frontend = web.Static()
 	}
 
-	srv := &http.Server{
-		Addr:              net.JoinHostPort(*host, strconv.Itoa(*port)),
-		Handler:           server.New(opt),
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       120 * time.Second,
-		// No WriteTimeout: live event streams stay open indefinitely.
-	}
+	srv := newHTTPServer(ctx, net.JoinHostPort(*host, strconv.Itoa(*port)), server.New(opt))
 
 	fmt.Printf("Game Night Room running on port %d\n", *port)
 	fmt.Printf("  This computer:  http://localhost:%d\n", *publicPort)
@@ -126,9 +121,47 @@ func main() {
 		}
 	}()
 	<-ctx.Done()
-	stop()
-	srv.Close() // live event streams never end on their own, so don't wait for them
-	<-saverDone // the saver writes the file one last time
+	stop() // a second Ctrl+C stops us at once
+	// In this order, a change someone was told had worked is always in the file.
+	drain(srv)
+	stopSaving()
+}
+
+// newHTTPServer returns the web server. Cancelling ctx ends every live stream.
+func newHTTPServer(ctx context.Context, addr string, h http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           h,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		// No WriteTimeout: live streams stay open.
+	}
+}
+
+// startSaving keeps the state file up to date until stop is called. stop saves
+// one last time before it returns.
+func startSaving(store *game.Store, path string) (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		store.RunSaver(ctx, path, saveEvery, log.Printf)
+		close(done)
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+// drain stops srv after the requests in progress have been answered. Live event
+// streams end by themselves, because the server's base context was cancelled.
+func drain(srv *http.Server) {
+	ctx, cancel := context.WithTimeout(context.Background(), drainTimeout)
+	defer cancel()
+	if srv.Shutdown(ctx) != nil {
+		srv.Close() // something is stuck: don't hold up the last save
+	}
 }
 
 func envInt(name string, def int) int {

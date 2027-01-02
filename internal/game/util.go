@@ -21,6 +21,7 @@ const (
 	KindBadRequest Kind = iota
 	KindForbidden
 	KindNotFound
+	KindUnavailable
 )
 
 // Error is a user-facing error; Msg is safe to show to players.

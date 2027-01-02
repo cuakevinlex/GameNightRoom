@@ -65,16 +65,25 @@ func (r *Room) undoPoints(entryID int) error {
 		if e.undone || e.undoOf != 0 {
 			return errBad("That change can't be undone")
 		}
-		p := r.players[e.playerID]
-		if p == nil {
+		if r.players[e.playerID] == nil {
 			return &Error{"That player has left", KindNotFound}
 		}
-		e.undone = true
-		rev := r.addPointsIn(p, -e.delta, "Undo: "+e.reason, e.round)
-		rev.undoOf = e.id
+		r.reverse(e)
 		return nil
 	}
 	return &Error{"Log entry not found", KindNotFound}
+}
+
+// reverse takes a logged change back. It does nothing if that was already done
+// or the player has left.
+func (r *Room) reverse(e *logEntry) {
+	p := r.players[e.playerID]
+	if p == nil || e.undone {
+		return
+	}
+	e.undone = true
+	rev := r.addPointsIn(p, -e.delta, "Undo: "+e.reason, e.round)
+	rev.undoOf = e.id
 }
 
 // modeName labels buzzer-mode log entries.
