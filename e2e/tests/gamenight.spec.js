@@ -1178,3 +1178,65 @@ test("CSV export: a name can't become a spreadsheet formula", async ({ browser }
   expect(csv).toContain(`"'=1+1","-5","-5","Host adjustment"`); // the name is marked as text, the numbers stay numbers
   expect(csv).toContain('"Zoë","5","5","Host adjustment"');
 });
+
+test("presenter: the side scoreboard goes back to one column when players leave", async ({ browser }) => {
+  const { host, code } = await startRoom(browser);
+  await joinMany(host, code, Array.from({ length: 30 }, (_, i) => `P${i + 1}`));
+  const tv = await openPresenter(browser, code);
+  await tv.setViewportSize({ width: 1920, height: 1080 });
+  await startGame(host);
+  const columns = () => tv.evaluate(() => new Set([...document.querySelectorAll("#board li")].map((li) => Math.round(li.getBoundingClientRect().left))).size);
+  await expect(tv.locator("#board li")).toHaveCount(30);
+  await expect.poll(columns).toBe(2);
+  await host.evaluate(() => Promise.all(state.players.slice(4).map((p) => act("kick", { playerId: p.id }))));
+  await expect(tv.locator("#board li")).toHaveCount(4);
+  await expect.poll(columns).toBe(1);
+});
+
+test("expert round: a contestant whose buzz was taken over can buzz again", async ({ browser }) => {
+  const { host, code } = await startRoom(browser);
+  const alice = await joinPlayer(browser, code, "Alice");
+  const bob = await joinPlayer(browser, code, "Bob");
+  await startGame(host);
+  await switchMode(host, "hard");
+  await host.evaluate(() => act("setOwner", { playerId: state.players[0].id }));
+  await expect(buzzBtn(bob)).toContainText("BUZZ");
+
+  // Two taps can't be timed to cross on the server. So Bob's is accepted here, and
+  // as after a takeover, it's in none of the updates that follow.
+  await bob.route("**/api/player", async (route) => {
+    if (route.request().postDataJSON().action !== "buzz") return route.continue();
+    const version = await bob.evaluate(() => state.version);
+    await route.fulfill({ json: { ok: true, version: version + 1 } });
+  });
+  await buzzBtn(bob).click();
+  await expect(bob.locator("#stage")).toContainText("Buzzing…"); // until an update is new enough to tell
+  await bob.unroute("**/api/player");
+
+  await buzzBtn(alice).click();
+  await expect(bob.locator("#stage")).toContainText("Alice");
+  await host.evaluate(() => act("buzzWrong", { playerId: state.buzzer.current }));
+  await expect(buzzBtn(bob)).toContainText("BUZZ");
+  await buzzBtn(bob).click();
+  await expect(buzzBtn(bob)).toContainText("STEAL!");
+});
+
+test("final results: a correction can leave only the places below the podium to reveal", async ({ browser }) => {
+  const { host, code } = await startRoom(browser);
+  await joinMany(host, code, ["Win", "Zoe", "Xan", "Yas", "Dan"]);
+  const tv = await openPresenter(browser, code);
+  await startGame(host);
+  await host.evaluate(() => Promise.all([40, 30, 20, 20, 10].map((score, i) => act("setScore", { playerId: state.players[i].id, score }))));
+  await switchMode(host, "final");
+  await host.click("#finalNext");
+  await expect(host.locator("#finalNext")).toHaveText("Reveal 2nd place");
+  await host.click("#finalNext");
+  await expect(host.locator("#finalNext")).toHaveText("Reveal the winner");
+  await host.evaluate(() => act("setScore", { playerId: state.players[0].id, score: 5 }));
+  await expect(host.locator("#finalNext")).toHaveText("Reveal the rest");
+  await expect(tv.locator(".final-winner")).toContainText("Zoe wins!");
+  await expect(tv.locator(".final-rest li")).toHaveCount(0);
+  await host.click("#finalNext");
+  await expect(tv.locator(".final-rest li")).toHaveCount(2);
+  await expect(host.locator("#finalNext")).toHaveText("All announced");
+});

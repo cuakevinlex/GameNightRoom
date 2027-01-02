@@ -123,6 +123,7 @@ const tvLayout = matchMedia("(min-width: 761px)"); // narrower screens scroll in
 function fit(el, lists, fits) {
   el.style.zoom = "";
   el.classList.remove("packed");
+  for (const list of lists) list.style.columnWidth = ""; // or it would still be in columns below
   if (!tvLayout.matches || fits()) return;
   el.classList.add("packed");
   for (const list of lists) {

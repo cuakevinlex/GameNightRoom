@@ -127,7 +127,7 @@ func (s *server) player(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, game.M{"ok": true})
+	writeJSON(w, http.StatusOK, game.M{"ok": true, "version": room.Version()})
 }
 
 // decode reads the JSON body and looks up the room named by its "code".

@@ -75,17 +75,31 @@ func (r *Room) revealPlace(all bool) {
 			r.finalShown[pl.p.id] = true
 		}
 	}
+	r.finalDone = all || len(left) <= 1
 }
 
-// finalRevealedIDs is the set of players whose final place is announced. Below
-// the podium, that's once the whole podium is. Caller holds r.mu.
+// finalOver reports whether there's nobody left to announce. It doesn't go by
+// the podium: a correction can move the last hidden player off it, and that
+// must not announce them.
+func (r *Room) finalOver() bool {
+	if r.finalDone {
+		return true
+	}
+	for _, id := range r.order {
+		if !r.finalShown[id] {
+			return false
+		}
+	}
+	return true
+}
+
+// finalRevealedIDs is the set of players whose final place is announced.
+// Caller holds r.mu.
 func (r *Room) finalRevealedIDs() map[string]bool {
-	ps := r.placings()
-	done := len(r.stepsLeft(ps)) == 0
-	out := make(map[string]bool, len(ps))
-	for _, pl := range ps {
-		if r.finalShown[pl.p.id] || (done && pl.rank > podiumPlaces) {
-			out[pl.p.id] = true
+	out := make(map[string]bool, len(r.order))
+	for _, id := range r.order {
+		if r.finalShown[id] || r.finalDone {
+			out[id] = true
 		}
 	}
 	return out
@@ -96,6 +110,10 @@ func (r *Room) finalRevealedIDs() map[string]bool {
 func (r *Room) finalView(role string) M {
 	ps := r.placings()
 	steps, left := podiumSteps(ps), r.stepsLeft(ps)
+	done := r.finalOver()
+	if done {
+		left = nil
+	}
 	revealed := r.finalRevealedIDs()
 	places := make([]M, 0, len(ps))
 	for _, pl := range ps {
@@ -107,17 +125,18 @@ func (r *Room) finalView(role string) M {
 			"id": pl.p.id, "name": pl.p.name, "score": pl.p.score, "avatar": pl.p.avatar.view(),
 		})
 	}
-	done := len(left) == 0
 	f := M{"places": places, "done": done}
 	if role == RoleHost {
-		var next any // the place the next "Reveal" announces
-		if !done {
+		// The place the next "Reveal" announces. None while not done: the podium
+		// is out, and it announces everyone below.
+		var next any
+		if len(left) > 0 {
 			next = left[0]
 		}
 		f["next"], f["shown"], f["steps"] = next, len(steps)-len(left), len(steps)
 	} else {
 		// "And the winner is…" only when that can't hint at a tie on the podium.
-		f["winnerNext"] = !done && left[0] == 1 && len(steps) == min(podiumPlaces, len(ps))
+		f["winnerNext"] = len(left) > 0 && left[0] == 1 && len(steps) == min(podiumPlaces, len(ps))
 	}
 	return f
 }

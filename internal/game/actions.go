@@ -53,7 +53,7 @@ func (r *Room) hostAction(action string, data M) error {
 			r.endLockIn(lockInHost)
 			r.mode = mode
 			if mode == "final" {
-				r.finalShown = map[string]bool{} // the podium is announced afresh each time
+				r.finalShown, r.finalDone = map[string]bool{}, false // the podium is announced afresh each time
 				r.buzzOpen = false
 			} else if r.buzzMode() {
 				r.resetBuzzer(true)
@@ -108,11 +108,12 @@ func (r *Room) hostAction(action string, data M) error {
 			r.autoWrong = auto
 		}
 	case "resetScores":
+		resets := map[string]*logEntry{}
 		for _, id := range r.order {
 			p := r.players[id]
-			r.addPoints(p, -p.score, "Scores reset")
+			resets[id] = r.addPoints(p, -p.score, "Scores reset")
 		}
-		r.mcScored = nil // those points are gone, so correcting the letter mustn't take them back again
+		r.wipeScored(resets)
 	case "undoPoints":
 		if err := r.undoPoints(toInt(data["entryId"], 0, 0, 1<<31-1)); err != nil {
 			return err
@@ -189,9 +190,7 @@ func (r *Room) hostAction(action string, data M) error {
 		}
 		// Revealed the wrong letter? Revealing the right one takes back the
 		// points the first one gave, then scores the question again.
-		for _, e := range r.mcScored {
-			r.reverse(e)
-		}
+		r.takeBackScored()
 		r.mcScored = nil
 		r.mcOpen = false
 		r.mcCorrect = correct

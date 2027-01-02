@@ -245,11 +245,13 @@ function renderFinal(s) {
   $("#finalPanel").hidden = s.mode !== "final";
   if (s.mode !== "final") return;
   const f = s.final;
-  const done = f.next == null;
+  const done = f.done;
+  const podiumOut = !done && f.next == null; // a correction moved the last hidden player off the podium
   $("#finalHint").textContent = !f.places.length ? "Nobody is playing."
     : done ? "All places are announced. Congratulations to the winners!"
+    : podiumOut ? "The podium is announced. Reveal everyone below it when you're ready."
     : `Announce the podium one place at a time (${f.shown} of ${f.steps} done). Everyone below 3rd appears after the winner.`;
-  $("#finalNext").textContent = done ? "All announced" : f.next === 1 ? "Reveal the winner" : `Reveal ${ordinal(f.next)} place`;
+  $("#finalNext").textContent = done ? "All announced" : podiumOut ? "Reveal the rest" : f.next === 1 ? "Reveal the winner" : `Reveal ${ordinal(f.next)} place`;
   $("#finalNext").disabled = done;
   $("#finalAll").disabled = done;
   $("#finalList").innerHTML = f.places.map((p) => `

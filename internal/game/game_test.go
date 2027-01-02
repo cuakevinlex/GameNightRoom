@@ -1301,3 +1301,58 @@ func TestMultipleChoiceCorrectTheReveal(t *testing.T) {
 	host(t, r, "mcReveal", M{"correct": "B"})
 	scores(0, 0, 0, 0, -5)
 }
+
+// Scores reset between a wrong reveal and its correction: whether and when the
+// host undoes that reset, the wrong letter's points never count.
+func TestMultipleChoiceCorrectAfterUndoneReset(t *testing.T) {
+	start := func() (r *Room, ann tp, reset func() int) {
+		r, ps := newGame(t, "Ann")
+		host(t, r, "setMode", M{"mode": "mc"})
+		host(t, r, "mcStart", nil)
+		mustPlay(t, r, ps[0], "answer", M{"choice": "B"})
+		host(t, r, "mcReveal", M{"correct": "B"}) // +10, but it should have been C
+		return r, ps[0], func() int {
+			host(t, r, "resetScores", nil)
+			return hostLog(r)[0]["id"].(int)
+		}
+	}
+	undo := func(r *Room, id int) { t.Helper(); host(t, r, "undoPoints", M{"entryId": id}) }
+	want := func(r *Room, p tp, n int) {
+		t.Helper()
+		if got := score(r, p); got != n {
+			t.Errorf("score = %d, want %d", got, n)
+		}
+	}
+
+	// undone before the correction
+	r, ann, reset := start()
+	undo(r, reset())
+	want(r, ann, 10)
+	host(t, r, "mcReveal", M{"correct": "C"})
+	want(r, ann, -5)
+
+	// undone after it
+	r, ann, reset = start()
+	id := reset()
+	host(t, r, "mcReveal", M{"correct": "C"})
+	want(r, ann, -5)
+	undo(r, id)
+	want(r, ann, -5)
+
+	// two resets, only the first one undone
+	r, ann, reset = start()
+	id = reset()
+	host(t, r, "adjustScore", M{"playerId": ann.id, "delta": 3})
+	reset()
+	undo(r, id)
+	want(r, ann, 10)
+	host(t, r, "mcReveal", M{"correct": "C"})
+	want(r, ann, -5)
+
+	// undone, then reset again for good
+	r, ann, reset = start()
+	undo(r, reset())
+	reset()
+	host(t, r, "mcReveal", M{"correct": "C"})
+	want(r, ann, -5)
+}

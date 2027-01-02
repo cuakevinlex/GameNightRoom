@@ -3,7 +3,7 @@ let token = code ? store.get("gs_player_" + code) : null;
 let state = null;
 let es = null;
 // Optimistic local state so taps feel instant before the server echoes back.
-let pendingBuzzRound = null;
+let pendingBuzz = null; // {round, version}; version is the room's once the server took the buzz
 let pendingAnswer = null;
 let pendingLockIn = null; // {round, done} while a lock-in tap is on its way
 let lockedInAt = 0; // when this phone last tapped "I'm done"
@@ -76,6 +76,7 @@ function onState(s) {
   const prev = state;
   state = s;
   if ((prev && prev.mc.round !== s.mc.round) || s.mc.mine === pendingAnswer) pendingAnswer = null;
+  settleBuzz();
   const li = s.lockin;
   if (pendingLockIn && (li.round !== pendingLockIn.round || li.mine === pendingLockIn.done || !li.open)) pendingLockIn = null;
   render();
@@ -174,7 +175,7 @@ function renderBuzzer(s) {
     else if (b.current === me && mine.pos === 1) { cls = "win"; label = "FIRST!"; sub = "You buzzed in first — answer now!"; }
     else if (b.current === me) { cls = "win"; label = "YOU'RE UP!"; sub = "Your turn — answer now!"; }
     else { cls = "queued"; label = "#" + mine.pos; sub = cur ? `${cur.name} is answering…` : "You're in the queue"; }
-  } else if (pendingBuzzRound === b.round && b.open) {
+  } else if (pendingBuzz && pendingBuzz.round === b.round && b.open) {
     cls = "queued pressed"; label = "…"; sub = "Buzzing…";
   } else if (cur && b.currentStatus === "correct") {
     cls = "locked"; label = "DONE"; sub = `${cur.name} got it!`;
@@ -205,16 +206,31 @@ function renderBuzzer(s) {
 function buzz(e) {
   if (e) e.preventDefault();
   const b = state && state.buzzer;
-  if (!b || !isBuzzMode(state.mode) || !b.open || pendingBuzzRound === b.round) return;
+  if (!b || !isBuzzMode(state.mode) || !b.open || (pendingBuzz && pendingBuzz.round === b.round)) return;
   if (b.queue.some((q) => q.id === state.me.id)) return;
-  pendingBuzzRound = b.round;
+  const sent = pendingBuzz = { round: b.round, version: null };
   if (navigator.vibrate) navigator.vibrate(60);
   render();
-  playerAct("buzz").catch((err) => {
-    pendingBuzzRound = null;
+  playerAct("buzz").then((res) => {
+    sent.version = res.version;
+    settleBuzz();
+    render();
+  }).catch((err) => {
+    if (pendingBuzz === sent) pendingBuzz = null;
     toast(err.message);
     render();
   });
+}
+
+// The tap is settled once an update shows our buzz, or is new enough to but
+// doesn't: in the expert round, somebody who was faster can take the buzzer over,
+// and then we may buzz again.
+function settleBuzz() {
+  if (!pendingBuzz) return;
+  const b = state.buzzer;
+  const shown = b.queue.some((q) => q.id === state.me.id);
+  const upToDate = pendingBuzz.version !== null && state.version >= pendingBuzz.version;
+  if (b.round !== pendingBuzz.round || shown || upToDate) pendingBuzz = null;
 }
 
 document.addEventListener("keydown", (e) => {

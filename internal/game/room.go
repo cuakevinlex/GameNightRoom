@@ -103,6 +103,7 @@ type Room struct {
 	locked     bool            // no new contestants can join (anyone already in can still reconnect)
 	hideScores bool            // presenter and phones don't see anyone's score (the host still does)
 	finalShown map[string]bool // "final" mode: the players whose place has been announced
+	finalDone  bool            // "final" mode: the last place has been announced, so everyone is out
 
 	pointLog []*logEntry // every score change, oldest first (see pointlog.go)
 	logSeq   int
@@ -250,6 +251,14 @@ func (r *Room) close() {
 		r.scheduleExpiry() // stops any running timer
 		r.changed()
 	}
+}
+
+// Version is a number that grows with every change. A player's state carries it
+// too, so a phone can tell whether an update already includes what it just did.
+func (r *Room) Version() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.version
 }
 
 // --- helpers below expect r.mu to be held ---------------------------------

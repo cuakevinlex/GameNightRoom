@@ -234,6 +234,7 @@ func (r *Room) view(role, pid string) M {
 		if showScore(pid) {
 			v["score"], v["rank"] = me.score, r.rank(me)
 		}
+		state["version"] = r.version // see Room.Version
 		state["me"] = v
 	}
 	return state

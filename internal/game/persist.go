@@ -58,6 +58,7 @@ type roomState struct {
 	Locked        bool       `json:"locked"`
 	HideScores    bool       `json:"hideScores"`
 	FinalRevealed []string   `json:"finalRevealed"` // player ids
+	FinalDone     bool       `json:"finalDone"`
 
 	PointLog []logState `json:"pointLog"`
 	LogSeq   int        `json:"logSeq"`
@@ -111,7 +112,7 @@ func (r *Room) snapshot() roomState {
 		BuzzRound: r.buzzRound, BuzzOpen: r.buzzOpen,
 		Owner: r.owner, OwnerPoints: r.ownerPoints, StealPoints: r.stealPoints, HardPenalty: r.hardPenalty,
 		AnswerSeconds: r.answerSeconds, AutoWrong: r.autoWrong,
-		BanSeq: r.banSeq, Locked: r.locked, HideScores: r.hideScores,
+		BanSeq: r.banSeq, Locked: r.locked, HideScores: r.hideScores, FinalDone: r.finalDone,
 		LogSeq:  r.logSeq,
 		MCRound: r.mcRound, MCChoices: r.mcChoices, MCOneShot: r.mcOneShot,
 		LockInRound: r.liRound, LockInSeconds: r.liSeconds,
@@ -193,7 +194,7 @@ func restoreRoom(s roomState) (*Room, error) {
 	}
 	r.answerSeconds = min(max(s.AnswerSeconds, 0), maxAnswerSeconds)
 	r.autoWrong = s.AutoWrong
-	r.locked, r.hideScores = s.Locked, s.HideScores
+	r.locked, r.hideScores, r.finalDone = s.Locked, s.HideScores, s.FinalDone
 	for _, id := range s.FinalRevealed {
 		if r.players[id] != nil {
 			r.finalShown[id] = true
